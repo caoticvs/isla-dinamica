@@ -194,16 +194,28 @@ class RingView(context: Context) : View(context) {
     init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
 
     /** hole: rectángulo del hueco en coordenadas de esta vista. */
-    fun play(color: Int, hole: RectF, circle: Boolean, durationMs: Long) {
+    fun play(color: Int, hole: RectF, circle: Boolean, durationMs: Long, corner: Float = hole.height() / 2f) {
         glow.color = color; line.color = color
-        val gap = 3.5f * d
+        val gap = 3f * d
         val r = RectF(hole.left - gap, hole.top - gap, hole.right + gap, hole.bottom + gap)
         shape.reset()
         if (circle) {
             // Empieza arriba y gira en sentido horario
             shape.addArc(r, -90f, 359.9f)
         } else {
-            shape.addRoundRect(r, r.height() / 2f, r.height() / 2f, android.graphics.Path.Direction.CW)
+            // Contorno de la píldora que arranca arriba al centro y gira en sentido horario
+            val cr = (corner + gap).coerceAtMost(min(r.width(), r.height()) / 2f)
+            val cx = r.centerX()
+            shape.moveTo(cx, r.top)
+            shape.lineTo(r.right - cr, r.top)
+            shape.arcTo(RectF(r.right - 2 * cr, r.top, r.right, r.top + 2 * cr), -90f, 90f)
+            shape.lineTo(r.right, r.bottom - cr)
+            shape.arcTo(RectF(r.right - 2 * cr, r.bottom - 2 * cr, r.right, r.bottom), 0f, 90f)
+            shape.lineTo(r.left + cr, r.bottom)
+            shape.arcTo(RectF(r.left, r.bottom - 2 * cr, r.left + 2 * cr, r.bottom), 90f, 90f)
+            shape.lineTo(r.left, r.top + cr)
+            shape.arcTo(RectF(r.left, r.top, r.left + 2 * cr, r.top + 2 * cr), 180f, 90f)
+            shape.lineTo(cx, r.top)
         }
         pm.setPath(shape, false)
         totalMs = durationMs

@@ -114,22 +114,40 @@ class IslandController(private val ctx: AccessibilityService) {
 
     // ------------------------------------------------------------ anillo de la cámara
 
-    /** Rectángulo real del hueco de la cámara (en píxeles de pantalla). */
-    private fun cameraHole(): Pair<android.graphics.Rect, Boolean> {
-        if (Build.VERSION.SDK_INT >= 30) {
-            try {
-                val cut = wm.currentWindowMetrics.windowInsets.displayCutout
-                val r = cut?.boundingRectTop
-                if (r != null && !r.isEmpty) {
-                    val circle = abs(r.width() - r.height()) <= max(r.width(), r.height()) * 0.25f
-                    return Pair(r, circle)
+    /** Contorno real del hueco de la cámara (en píxeles de pantalla) y si es redondo. */
+    private fun cameraHole(): Pair<android.graphics.RectF, Boolean>? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        try {
+            val cut = wm.currentWindowMetrics.windowInsets.displayCutout ?: return null
+            if (Build.VERSION.SDK_INT >= 31) {
+                val path = cut.cutoutPath
+                if (path != null && !path.isEmpty) {
+                    val b = android.graphics.RectF()
+                    @Suppress("DEPRECATION")
+                    path.computeBounds(b, true)
+                    if (b.width() > 0 && b.height() > 0) {
+                        val round = abs(b.width() - b.height()) <= max(b.width(), b.height()) * 0.2f
+                        return Pair(b, round)
+                    }
                 }
-            } catch (_: Exception) { }
-        }
-        // Sin datos del sistema: usar la isla en reposo
-        val cx = screenW / 2 + lp.x
-        val r = android.graphics.Rect(cx - idleW / 2, lp.y, cx + idleW / 2, lp.y + idleH)
-        return Pair(r, false)
+            }
+            // Sin contorno: el rectángulo suele ir desde el borde superior; nos quedamos con la parte de abajo
+            val r = cut.boundingRectTop
+            if (r != null && !r.isEmpty) {
+                val size = min(r.width(), r.height()).toFloat()
+                val cx = r.exactCenterX()
+                return Pair(android.graphics.RectF(cx - size / 2, r.bottom - size, cx + size / 2, r.bottom.toFloat()), true)
+            }
+        } catch (_: Exception) { }
+        return null
+    }
+
+    /** Forma actual de la isla en pantalla. */
+    private fun islandRect(): android.graphics.RectF {
+        val cx = screenW / 2f + lp.x
+        val w = if (curW > 1) curW else idleW
+        val h = if (curH > 1) curH else idleH
+        return android.graphics.RectF(cx - w / 2f, lp.y.toFloat(), cx + w / 2f, (lp.y + h).toFloat())
     }
 
     private fun ringColorFor(pkg: String): Int {
@@ -145,17 +163,28 @@ class IslandController(private val ctx: AccessibilityService) {
 
     fun ring(pkg: String) {
         if (!::ringView.isInitialized) return
-        val (hole, circle) = cameraHole()
+        // Si la isla se ve, el anillo la abraza; si está oculta, abraza el hueco de la cámara
+        val islandVisible = root.visibility == View.VISIBLE && root.alpha > 0.05f
+        val shape: android.graphics.RectF
+        val circle: Boolean
+        val corner: Float
+        val hole = cameraHole()
+        if (islandVisible || hole == null) {
+            shape = islandRect(); circle = false
+            corner = if (curR > 0f) curR else shape.height() / 2f
+        } else {
+            shape = hole.first; circle = hole.second; corner = shape.height() / 2f
+        }
         val m = dp(22)
-        ringLp.x = hole.left - m
-        ringLp.y = hole.top - m
-        ringLp.width = hole.width() + m * 2
-        ringLp.height = hole.height() + m * 2
+        ringLp.x = (shape.left - m).toInt()
+        ringLp.y = (shape.top - m).toInt()
+        ringLp.width = shape.width().toInt() + m * 2
+        ringLp.height = shape.height().toInt() + m * 2
         try { wm.updateViewLayout(ringView, ringLp) } catch (_: Exception) { }
         ringView.thicknessDp = prefs.i(Prefs.RING_W, 3).toFloat()
         ringView.visibility = View.VISIBLE
-        val hr = android.graphics.RectF(m.toFloat(), m.toFloat(), (m + hole.width()).toFloat(), (m + hole.height()).toFloat())
-        ringView.play(ringColorFor(pkg), hr, circle, max(1800L, prefs.notifSecs * 700L))
+        val hr = android.graphics.RectF(m.toFloat(), m.toFloat(), m + shape.width(), m + shape.height())
+        ringView.play(ringColorFor(pkg), hr, circle, max(1800L, prefs.notifSecs * 700L), corner)
         haptic()
     }
 
@@ -891,8 +920,11 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private fun buildCompact(s: Show, w: Int, hh: Int): Pair<View, (() -> Unit)?> {
         val r = row()
-        val inner = hh - dp(8)
-        r.setPadding(dp(5), dp(4), dp(10), dp(4))
+        // Márgenes proporcionales a la altura: los elementos "respiran" dentro de la píldora
+        val vpad = max(dp(5), (hh * 0.16f).toInt())
+        val hpad = max(dp(9), (hh * 0.32f).toInt())
+        val inner = hh - vpad * 2
+        r.setPadding(hpad - dp(2), vpad, hpad + dp(2), vpad)
         val accent = accentFor(s)
         var upd: (() -> Unit)? = null
         when (s.type) {
@@ -901,7 +933,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 val art = img(m.art?.let { android.graphics.drawable.BitmapDrawable(ctx.resources, it) } ?: appIcon(m.pkg), inner, inner / 2f * 0.6f)
                 val wave = WaveView(ctx).apply { color = accent; playing = m.playing }
                 r.addView(art); r.addView(spacer())
-                r.addView(wave, LinearLayout.LayoutParams(dp(22), (inner * 0.8f).toInt()))
+                r.addView(wave, LinearLayout.LayoutParams((inner * 0.78f).toInt(), (inner * 0.62f).toInt()))
                 upd = { shown?.media?.let { wave.playing = it.playing } }
             }
             ItemType.CALL -> {
