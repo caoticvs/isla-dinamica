@@ -277,8 +277,8 @@ class MainActivity : Activity() {
 
         section("2 · Posición y tamaño")
         val g = card()
-        slider(g, "Tamaño de la cámara", Prefs.CAM_SIZE, 10, 50, 22, " dp")
-        g.addView(text("Ajusta hasta que el círculo de color rodee justo el lente de la cámara. La isla deja ese espacio libre en el centro.", 12.5f, GREY).apply {
+        slider(g, "Ajuste del contorno de la cámara", Prefs.CAM_ADJ, -16, 16, 0, " dp")
+        g.addView(text("En 0 usa el tamaño del hueco que reporta tu teléfono. Si el anillo de color queda escondido en el borde negro de la cámara, súbelo; si queda muy separado, bájalo.", 12.5f, GREY).apply {
             setPadding(0, 0, 0, dp(6))
         })
         slider(g, "Ancho", Prefs.W, 40, 220, 96, " dp")

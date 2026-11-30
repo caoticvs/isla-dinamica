@@ -116,10 +116,10 @@ class IslandController(private val ctx: AccessibilityService) {
     private val compactW: Int
         get() {
             val user = dp(prefs.widthDp + prefs.compactExtraDp)
-            val holeW = dp(prefs.i(Prefs.CAM_SIZE, 22))
+            val holeW = cameraHole()?.first?.width()?.toInt() ?: dp(22)
             val vpad = max(dp(5), (compactH * 0.16f).toInt())
             val inner = compactH - vpad * 2
-            val side = max(dp(9), (compactH * 0.32f).toInt()) + inner + dp(18)
+            val side = max(dp(9), (compactH * 0.32f).toInt()) + inner + dp(10)
             return min(max(user, holeW + side * 2), wideW)
         }
     private var cachedHoleW = 0
@@ -127,8 +127,11 @@ class IslandController(private val ctx: AccessibilityService) {
 
     // ------------------------------------------------------------ anillo de la cámara
 
-    /** Centro real de la cámara según el sistema (en píxeles de pantalla). */
-    private fun cameraCenter(): android.graphics.PointF? {
+    /**
+     * Hueco físico de la cámara según el sistema. Los píxeles dentro del hueco no existen,
+     * así que cualquier contorno debe dibujarse por fuera de esta medida.
+     */
+    private fun systemHole(): android.graphics.RectF? {
         if (Build.VERSION.SDK_INT < 30) return null
         try {
             val cut = wm.currentWindowMetrics.windowInsets.displayCutout ?: return null
@@ -138,23 +141,25 @@ class IslandController(private val ctx: AccessibilityService) {
                     val b = android.graphics.RectF()
                     @Suppress("DEPRECATION")
                     path.computeBounds(b, true)
-                    if (b.width() > 0) return android.graphics.PointF(b.centerX(), b.centerY())
+                    if (b.width() > 0) return b
                 }
             }
             val r = cut.boundingRectTop
             if (r != null && !r.isEmpty) {
-                val size = min(r.width(), r.height())
-                return android.graphics.PointF(r.exactCenterX(), r.bottom - size / 2f)
+                val size = min(r.width(), r.height()).toFloat()
+                return android.graphics.RectF(r.exactCenterX() - size / 2, r.bottom - size, r.exactCenterX() + size / 2, r.bottom.toFloat())
             }
         } catch (_: Exception) { }
         return null
     }
 
-    /** Círculo del lente: centro del sistema + diámetro calibrado por el usuario. */
+    /** Círculo de la cámara: hueco del sistema + el ajuste fino del usuario. */
     private fun cameraHole(): Pair<android.graphics.RectF, Boolean>? {
-        val c = cameraCenter() ?: return null
-        val r = dp(prefs.i(Prefs.CAM_SIZE, 22)) / 2f
-        return Pair(android.graphics.RectF(c.x - r, c.y - r, c.x + r, c.y + r), true)
+        val h = systemHole() ?: return null
+        val base = min(h.width(), h.height())
+        val dia = max(dp(8).toFloat(), base + dp(prefs.i(Prefs.CAM_ADJ, 0)))
+        val cx = h.centerX(); val cy = h.centerY()
+        return Pair(android.graphics.RectF(cx - dia / 2, cy - dia / 2, cx + dia / 2, cy + dia / 2), true)
     }
 
     /** Forma actual de la isla en pantalla. */
@@ -235,7 +240,7 @@ class IslandController(private val ctx: AccessibilityService) {
             tmr != null -> { kind = "timer"; key = tmr.key + tmr.chronoWhen + tmr.countDown }
             media != null -> { kind = "media"; key = media.pkg }
             dl != null -> { kind = "dl"; key = dl.key }
-            prefs.calibrate -> { kind = "cal"; key = "cal" + prefs.i(Prefs.CAM_SIZE, 22) }
+            prefs.calibrate -> { kind = "cal"; key = "cal" + prefs.i(Prefs.CAM_ADJ, 0) }
             else -> {
                 if (timerRingSig.isNotEmpty()) { timerRing.stop(); timerRingSig = "" }
                 return
@@ -711,8 +716,16 @@ class IslandController(private val ctx: AccessibilityService) {
         }
         if (small) {
             // Puntitos debajo de la cámara, dentro de la isla compacta
-            root.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(8),
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = max(dp(1), (compactH * 0.06f).toInt()) })
+            // Puntitos bajo el elemento derecho, lejos de la cámara
+            val vpad = max(dp(5), (compactH * 0.16f).toInt())
+            val inner = compactH - vpad * 2
+            val hpad = max(dp(9), (compactH * 0.32f).toInt())
+            box.gravity = Gravity.CENTER
+            root.addView(box, FrameLayout.LayoutParams(inner + dp(6), max(dp(4), vpad - dp(1)),
+                Gravity.BOTTOM or Gravity.END).apply {
+                rightMargin = (curW - compactW) / 2 + hpad - dp(1)
+                bottomMargin = 0
+            })
         } else root.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(24),
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(2) })
         dotsView = box
