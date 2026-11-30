@@ -565,8 +565,27 @@ class IslandController(private val ctx: AccessibilityService) {
         else -> key
     }
 
+    private var lastReconcile = 0L
+
+    /** Borra de la isla lo que ya no existe en el sistema (p. ej. una grabación de pantalla que terminó). */
+    private fun reconcile() {
+        val keys = NotifListener.instance?.activeKeys() ?: return
+        var changed = false
+        val stale = IslandBus.ongoing.keys.filter { it !in keys }
+        stale.forEach { IslandBus.ongoing.remove(it); changed = true }
+        val staleRecent = IslandBus.recent.keys.filter { it !in keys && !it.startsWith("test") }
+        staleRecent.forEach { IslandBus.recent.remove(it); changed = true }
+        if (pinnedKey != null && (pinnedKey in stale || pinnedKey in staleRecent)) pinnedKey = null
+        if (changed) {
+            if (shownKey in stale || shownKey in staleRecent) { mode = Mode.HIDDEN; shownKey = null }
+            render(force = true)
+        }
+    }
+
     private fun tick() {
         if (!::root.isInitialized) return
+        val nowR = SystemClock.elapsedRealtime()
+        if (nowR - lastReconcile > 3000) { lastReconcile = nowR; reconcile() }
         updateTimerRing()
         val now = SystemClock.elapsedRealtime()
         val tk = transientKey
@@ -644,7 +663,7 @@ class IslandController(private val ctx: AccessibilityService) {
                     .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).start()
             }
         }
-        dotsSig = ""
+        dotsSig = "#reset"   // fuerza a quitar los puntos viejos aunque ya no haya carrusel
         refreshDots(newMode == Mode.EXPANDED || newMode == Mode.COMPACT)
         updateTimerRing()
 
@@ -784,7 +803,7 @@ class IslandController(private val ctx: AccessibilityService) {
         pinnedKey = pg.key       // al cerrar, la isla compacta muestra esta actividad
         shown = pg
         shownKey = pg.key
-        dotsSig = ""
+        dotsSig = "#reset"
         switchTo(if (mode == Mode.COMPACT) Mode.COMPACT else Mode.EXPANDED, pg, dir)
     }
 

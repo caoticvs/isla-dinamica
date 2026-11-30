@@ -119,6 +119,9 @@ class NotifListener : NotificationListenerService() {
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
     } catch (_: PackageManager.NameNotFoundException) { pkg }
 
+    /** Claves de las notificaciones que existen ahora mismo en el sistema. */
+    fun activeKeys(): Set<String>? = try { activeNotifications?.map { it.key }?.toHashSet() } catch (_: Exception) { null }
+
     companion object {
         var instance: NotifListener? = null
 
