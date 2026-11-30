@@ -646,32 +646,69 @@ class IslandController(private val ctx: AccessibilityService) {
                 hh = view.measuredHeight + (if (pages().size > 1) dp(18) else 0)
             }
         }
+        val prevMode = mode
         mode = newMode
         updater = upd
 
         // Contenido nuevo
+        val dur = prefs.animMs.toLong()
+        val emphasized = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+        val opening = newMode == Mode.EXPANDED && prevMode != Mode.EXPANDED
+        val closing = prevMode == Mode.EXPANDED && newMode != Mode.EXPANDED
         content?.let { old ->
-            if (slideDir != 0) {
-                old.animate().translationX(-slideDir * w * 0.6f).alpha(0f).setDuration(220)
+            old.animate().cancel()
+            when {
+                slideDir != 0 -> old.animate().translationX(-slideDir * w * 0.6f).alpha(0f).setDuration(220)
                     .withEndAction { root.removeView(old) }.start()
-            } else old.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(140)
-                .withEndAction { root.removeView(old) }.start()
+                // Al abrir: la tarjeta tapa rápido los elementos de la isla
+                opening -> old.animate().alpha(0f).setDuration((dur * 0.22f).toLong())
+                    .withEndAction { root.removeView(old) }.start()
+                // Al cerrar: primero se desvanece el contenido de la tarjeta
+                closing -> old.animate().alpha(0f).setDuration((dur * 0.4f).toLong())
+                    .withEndAction { root.removeView(old) }.start()
+                else -> old.animate().alpha(0f).setDuration(140)
+                    .withEndAction { root.removeView(old) }.start()
+            }
         }
         content = view
         if (view != null) {
             root.addView(view, FrameLayout.LayoutParams(w, hh, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-            if (slideDir != 0) {
-                view.alpha = 0f
-                view.translationX = slideDir * w * 0.6f
-                view.animate().translationX(0f).alpha(1f).setDuration(260)
-                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
-            } else {
-                view.alpha = 0f
-                view.scaleX = 0.94f; view.scaleY = 0.94f
-                view.pivotY = 0f
-                view.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                    .setStartDelay((prefs.animMs * 0.3f).toLong()).setDuration(240)
-                    .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).start()
+            when {
+                slideDir != 0 -> {
+                    view.alpha = 0f
+                    view.translationX = slideDir * w * 0.6f
+                    view.animate().translationX(0f).alpha(1f).setDuration(260)
+                        .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+                }
+                // Al abrir: el contenido aparece mientras la tarjeta crece de arriba hacia abajo
+                opening -> {
+                    view.alpha = 0f
+                    view.translationY = -dpf(10f)
+                    view.animate().alpha(1f).translationY(0f)
+                        .setStartDelay((dur * 0.4f).toLong()).setDuration((dur * 0.6f).toLong())
+                        .setInterpolator(emphasized).start()
+                }
+                // Isla compacta: los elementos entran desde cada extremo con un pequeño rebote
+                newMode == Mode.COMPACT && view is ViewGroup && view.childCount >= 2 -> {
+                    val delay = if (closing) dur else (dur * 0.35f).toLong()
+                    val first = view.getChildAt(0)
+                    val last = view.getChildAt(view.childCount - 1)
+                    for (i in 0 until view.childCount) view.getChildAt(i).alpha = 0f
+                    val dist = dpf(18f)
+                    first.translationX = -dist
+                    last.translationX = dist
+                    for (i in 0 until view.childCount) {
+                        val c = view.getChildAt(i)
+                        c.animate().alpha(1f).translationX(0f).setStartDelay(delay).setDuration(420)
+                            .setInterpolator(OvershootInterpolator(1.8f)).start()
+                    }
+                }
+                else -> {
+                    view.alpha = 0f
+                    view.animate().alpha(1f)
+                        .setStartDelay((dur * 0.3f).toLong()).setDuration(240)
+                        .setInterpolator(emphasized).start()
+                }
             }
         }
         dotsSig = "#reset"   // fuerza a quitar los puntos viejos aunque ya no haya carrusel
