@@ -475,14 +475,25 @@ class IslandController(private val ctx: AccessibilityService) {
         return out
     }
 
+    private fun locked(): Boolean =
+        ctx.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+
+    /** 0 = isla completa, 1 = solo el anillo de notificaciones, 2 = nada. */
+    private fun lockMode(): Int = prefs.i(Prefs.LOCK_MODE, 1)
+
     private fun hiddenNow(): Boolean {
         if (!prefs.enabled) return true
         if (landscape && prefs.b(Prefs.HIDE_LANDSCAPE)) return true
-        if (!prefs.b(Prefs.SHOW_LOCK)) {
-            val km = ctx.getSystemService(KeyguardManager::class.java)
-            if (km?.isKeyguardLocked == true) return true
-        }
+        if (lockMode() != 0 && locked()) return true
         return false
+    }
+
+    /** El anillo de notificación puede verse aunque la isla esté oculta en la pantalla de bloqueo. */
+    private fun ringAllowed(): Boolean {
+        if (!prefs.enabled) return false
+        if (landscape && prefs.b(Prefs.HIDE_LANDSCAPE)) return false
+        if (lockMode() == 2 && locked()) return false
+        return true
     }
 
     private fun render(force: Boolean = false) {
@@ -494,7 +505,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 if (f.type != ItemType.NOTIFICATION) break
                 IslandBus.transient.removeFirst()
                 if (transientKey == f.key) transientKey = null
-                if (!hiddenNow()) ring(f.pkg)
+                if (ringAllowed()) ring(f.pkg)
                 // Queda como página del carrusel para leerla o responderla
                 IslandBus.recent.remove(f.key)
                 IslandBus.recent[f.key] = f

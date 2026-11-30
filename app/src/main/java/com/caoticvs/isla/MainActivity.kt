@@ -181,6 +181,29 @@ class MainActivity : Activity() {
         parent.addView(row)
     }
 
+    /** Fila que muestra la opción elegida y abre una lista para cambiarla. */
+    private fun choice(parent: LinearLayout, title: String, key: String, def: Int, options: List<String>) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(10), 0, dp(10))
+        }
+        val value = text(options[prefs.i(key, def).coerceIn(0, options.size - 1)], 13f, ACCENT)
+        row.addView(text(title, 15.5f))
+        row.addView(value.apply { setPadding(0, dp(3), 0, 0) })
+        row.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle(title)
+                .setSingleChoiceItems(options.toTypedArray(), prefs.i(key, def)) { d, w ->
+                    prefs.put(key, w)
+                    value.text = options[w]
+                    d.dismiss()
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        }
+        parent.addView(row)
+    }
+
     private fun slider(parent: LinearLayout, title: String, key: String, min: Int, max: Int, def: Int, unit: String) {
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -345,7 +368,11 @@ class MainActivity : Activity() {
         val b = card()
         toggle(b, "Ocultar cuando no hay nada", Prefs.HIDE_IDLE, def = false, desc = "Si no, queda una píldora negra sobre la cámara")
         toggle(b, "Ocultar en horizontal", Prefs.HIDE_LANDSCAPE, desc = "Videos y juegos")
-        toggle(b, "Mostrar en la pantalla de bloqueo", Prefs.SHOW_LOCK)
+        choice(b, "En la pantalla de bloqueo", Prefs.LOCK_MODE, 1, listOf(
+            "Mostrar la isla completa",
+            "Solo el anillo al llegar una notificación",
+            "No mostrar nada"
+        ))
         b.addView(button("Elegir apps que no aparecen", false) { pickApps() }.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(8); bottomMargin = dp(10)

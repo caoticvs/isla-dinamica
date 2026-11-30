@@ -27,6 +27,7 @@ class Prefs(context: Context) {
         const val F_SYSVIEW = "f_sysview"
         const val F_TIMER_RING = "f_timer_ring"
         const val CAM_ADJ = "cam_adj"
+        const val LOCK_MODE = "lock_mode"
         const val F_RING_AUTO = "f_ring_auto"
         const val F_TAP_SHADE = "f_tap_shade"
         const val RING_W = "ring_w"
