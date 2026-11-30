@@ -49,7 +49,8 @@ data class MediaInfo(
     val duration: Long,
     val position: Long,
     val positionTime: Long,
-    val speed: Float
+    val speed: Float,
+    val explicit: Boolean = false
 ) {
     /** Posición estimada en este instante. */
     fun livePosition(): Long {

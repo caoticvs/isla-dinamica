@@ -234,7 +234,7 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private fun radiusFor(w: Int, hh: Int, wide: Boolean): Float {
         val maxR = min(w, hh) / 2f
-        val base = if (wide) min(dpf(30f), maxR) else maxR
+        val base = if (wide) min(dpf(if (mode == Mode.EXPANDED && shown?.type == ItemType.MEDIA) 24f else 30f), maxR) else maxR
         return base * prefs.roundPct / 100f
     }
 
@@ -1083,101 +1083,126 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private fun buildMediaPlayer(s: Show, w: Int): Pair<View, (() -> Unit)?> {
         val m0 = s.media!!
-        val H = dp(196)
+        val H = dp(176)
         val frame = FrameLayout(ctx)
         val bgImg = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         val scrim = View(ctx).apply {
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(0xD9000000.toInt(), 0x99000000.toInt(), 0x80000000.toInt()))
+                intArrayOf(0xA6000000.toInt(), 0x8C000000.toInt(), 0x80000000.toInt()))
         }
         frame.addView(bgImg, FrameLayout.LayoutParams(w, H))
         frame.addView(scrim, FrameLayout.LayoutParams(w, H))
 
         val c = col()
-        c.setPadding(dp(20), dp(16), dp(18), dp(14))
+        c.setPadding(dp(16), dp(12), dp(16), dp(8))
         frame.addView(c, FrameLayout.LayoutParams(w, H))
 
-        // Fila superior: ícono de la app (izquierda) y salida de audio (derecha); el centro queda para la cámara
+        // Fila superior: ícono de la app y píldora de salida de audio (el centro queda para la cámara)
         val top = row()
-        val appCircle = ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(7), dp(7), dp(7), dp(7)) }
+        val appCircle = ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(4), dp(4), dp(4), dp(4)) }
         val appBg = GradientDrawable().apply { shape = GradientDrawable.OVAL }
         appCircle.background = appBg
-        top.addView(appCircle, LinearLayout.LayoutParams(dp(34), dp(34)))
+        top.addView(appCircle, LinearLayout.LayoutParams(dp(24), dp(24)))
         top.addView(spacer())
-        val castBg = GradientDrawable().apply { cornerRadius = dpf(20f) }
-        val cast = GlyphView(ctx, GlyphView.Kind.CAST).apply {
-            background = castBg
-            setPadding(dp(13), dp(13), dp(13), dp(13))
+        val chipBg = GradientDrawable().apply { cornerRadius = dpf(12f) }
+        val chip = row().apply {
+            background = chipBg
+            setPadding(dp(9), 0, dp(11), 0)
             setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); haptic(); openOutputSwitcher() }
         }
-        top.addView(cast, LinearLayout.LayoutParams(dp(58), dp(38)))
+        val chipIcon = GlyphView(ctx, GlyphView.Kind.PHONE)
+        val chipText = tv("", 13f, Color.BLACK, bold = true).apply { setPadding(dp(5), 0, 0, 0) }
+        chip.addView(chipIcon, LinearLayout.LayoutParams(dp(18), dp(18)))
+        chip.addView(chipText)
+        top.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(24)))
         c.addView(top)
         c.addView(View(ctx), LinearLayout.LayoutParams(1, 0, 1f))
 
-        // Título, artista y botón de play
+        // Título, artista (con la "E" de explícito) y botón de play
         val mid = row()
         val txt = col()
-        val title = tv("", 21f, Color.WHITE, bold = true).apply { typeface = Palette.font(medium = true, display = true) }
-        val artist = tv("", 16f, 0xE6FFFFFF.toInt()).apply { setPadding(0, dp(3), 0, 0); typeface = Palette.font(display = true) }
-        txt.addView(title); txt.addView(artist)
+        val title = tv("", 17f, Color.WHITE, bold = true).apply { typeface = Palette.font(medium = true, display = true) }
+        val artistRow = row().apply { setPadding(0, dp(2), 0, 0) }
+        val eBadge = tv("E", 9f, 0xDDFFFFFF.toInt(), bold = true).apply {
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply { setStroke(dp(1), 0xDDFFFFFF.toInt()); cornerRadius = dpf(2f) }
+            layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(8) }
+        }
+        val artist = tv("", 15f, 0xF2FFFFFF.toInt()).apply { typeface = Palette.font(display = true) }
+        artistRow.addView(eBadge); artistRow.addView(artist)
+        txt.addView(title); txt.addView(artistRow)
         mid.addView(weighted(txt))
-        val playBg = GradientDrawable().apply { cornerRadius = dpf(if (m0.playing) 16f else 26f) }
+        val playBg = GradientDrawable().apply { cornerRadius = dpf(if (m0.playing) 16f else 24f) }
         val play = GlyphView(ctx, if (m0.playing) GlyphView.Kind.PAUSE else GlyphView.Kind.PLAY).apply {
             background = playBg
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setPadding(dp(13), dp(13), dp(13), dp(13))
             setOnClickListener {
                 lastTouch = SystemClock.elapsedRealtime(); haptic()
                 val mm = shown?.media ?: return@setOnClickListener
                 if (mm.playing) mm.controller.transportControls.pause() else mm.controller.transportControls.play()
             }
         }
-        mid.addView(play, LinearLayout.LayoutParams(dp(78), dp(54)).apply { leftMargin = dp(10) })
+        mid.addView(play, LinearLayout.LayoutParams(dp(72), dp(48)).apply { leftMargin = dp(10) })
         c.addView(mid)
 
-        // Fila inferior: anterior, barra ondulada, siguiente y acciones propias de la app
+        // Fila inferior: anterior, onda, siguiente y botones propios de la app
         val bottom = row()
-        bottom.setPadding(0, dp(12), 0, 0)
+        bottom.setPadding(0, dp(10), 0, 0)
         fun glyphBtn(k: GlyphView.Kind, onClick: () -> Unit) = GlyphView(ctx, k).apply {
             color = Color.WHITE
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setPadding(dp(9), dp(9), dp(9), dp(9))
             setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); haptic(); onClick() }
         }
         bottom.addView(glyphBtn(GlyphView.Kind.PREV) { shown?.media?.controller?.transportControls?.skipToPrevious() },
-            LinearLayout.LayoutParams(dp(38), dp(38)))
-        val seek = SquigglyProgress(ctx).apply { color = Color.WHITE; playing = m0.playing }
+            LinearLayout.LayoutParams(dp(36), dp(36)))
+        val seek = SquigglyProgress(ctx).apply {
+            strokeDp = 2.6f; amplitudeDp = 2.4f; wavelengthDp = 26f; thumbW = 3.2f; thumbH = 17f; restAlpha = 95
+            color = Color.WHITE; playing = m0.playing
+        }
         var dragging = false
         seek.onDrag = { d -> dragging = d; lastTouch = SystemClock.elapsedRealtime() }
         seek.onSeek = { f -> shown?.media?.let { mm -> if (mm.duration > 0) mm.controller.transportControls.seekTo((mm.duration * f).toLong()) } }
-        bottom.addView(seek, LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
+        bottom.addView(seek, LinearLayout.LayoutParams(0, dp(28), 1f).apply { leftMargin = dp(8); rightMargin = dp(8) })
         bottom.addView(glyphBtn(GlyphView.Kind.NEXT) { shown?.media?.controller?.transportControls?.skipToNext() },
-            LinearLayout.LayoutParams(dp(38), dp(38)))
+            LinearLayout.LayoutParams(dp(36), dp(36)))
         val customBox = row()
         bottom.addView(customBox)
         c.addView(bottom)
 
         var lastSig = ""
         var lastCustom = ""
+        var lastOut = ""
         var wasPlaying = m0.playing
+        var tone = 0
         val upd: () -> Unit = upd@{
             val mm = shown?.media ?: return@upd
-            // Contenido que cambia de canción a canción
             val sig = mm.pkg + mm.title + mm.artist + (mm.art?.generationId ?: 0)
             if (sig != lastSig) {
                 lastSig = sig
                 title.text = mm.title
                 artist.text = mm.artist
+                eBadge.visibility = if (mm.explicit) View.VISIBLE else View.GONE
                 if (mm.art != null) bgImg.setImageBitmap(mm.art) else bgImg.setImageDrawable(ColorDrawable(pal.islandTonal))
-                val tone = mm.art?.pastel()
+                tone = mm.art?.pastel()
                     ?: if (Build.VERSION.SDK_INT >= 31 && prefs.b(Prefs.F_MY)) pal.a1_100 else baseAccent()
                 val onTone = Palette.blend(tone, Color.BLACK, 0.88f)
                 playBg.setColor(tone); play.color = onTone
                 appBg.setColor(tone)
+                chipBg.setColor(tone); chipIcon.color = onTone; chipText.setTextColor(onTone)
                 val small = IslandBus.mediaIcons[mm.pkg]
                 if (small != null) { appCircle.setImageDrawable(small.constantState?.newDrawable()?.mutate() ?: small); appCircle.setColorFilter(onTone) }
-                else { appCircle.setImageDrawable(appIcon(mm.pkg)); appCircle.clearColorFilter(); appCircle.setPadding(0, 0, 0, 0); appCircle.roundCorners(dpf(17f)) }
-                castBg.setStroke(dp(2), tone); castBg.setColor(Color.TRANSPARENT); cast.color = tone
+                else { appCircle.setImageDrawable(appIcon(mm.pkg)); appCircle.clearColorFilter(); appCircle.setPadding(0, 0, 0, 0); appCircle.roundCorners(dpf(12f)) }
+                lastOut = ""
             }
-            // Botones propios de la app (aleatorio, me gusta, etc.)
+            // Salida de audio actual (audífonos, parlante Bluetooth, Chromecast o el teléfono)
+            val (outName, outKind) = audioOutput(mm)
+            val os = outName + outKind
+            if (os != lastOut) {
+                lastOut = os
+                chipIcon.set(outKind)
+                chipText.text = outName
+                chipText.visibility = if (outName.isEmpty()) View.GONE else View.VISIBLE
+            }
             val acts = mm.controller.playbackState?.customActions?.take(2) ?: emptyList()
             val cs = acts.joinToString("|") { it.action + it.icon }
             if (cs != lastCustom) {
@@ -1189,22 +1214,21 @@ class IslandController(private val ctx: AccessibilityService) {
                         try { setImageDrawable(res?.getDrawable(a.icon, null)) } catch (_: Exception) { }
                         setColorFilter(Color.WHITE)
                         scaleType = ImageView.ScaleType.FIT_CENTER
-                        setPadding(dp(8), dp(8), dp(8), dp(8))
+                        setPadding(dp(9), dp(9), dp(9), dp(9))
                         contentDescription = a.name
                         setOnClickListener {
                             lastTouch = SystemClock.elapsedRealtime(); haptic()
                             shown?.media?.controller?.transportControls?.sendCustomAction(a, null)
                         }
                     }
-                    customBox.addView(iv, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(6) })
+                    customBox.addView(iv, LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(10) })
                 }
             }
-            // Estado de reproducción
             seek.playing = mm.playing
             play.set(if (mm.playing) GlyphView.Kind.PAUSE else GlyphView.Kind.PLAY)
             if (mm.playing != wasPlaying) {
                 wasPlaying = mm.playing
-                ValueAnimator.ofFloat(playBg.cornerRadius, dpf(if (mm.playing) 16f else 26f)).apply {
+                ValueAnimator.ofFloat(playBg.cornerRadius, dpf(if (mm.playing) 16f else 24f)).apply {
                     duration = 350; interpolator = OvershootInterpolator(1.4f)
                     addUpdateListener { a -> playBg.cornerRadius = a.animatedValue as Float }
                     start()
@@ -1214,6 +1238,25 @@ class IslandController(private val ctx: AccessibilityService) {
         }
         upd()
         return Pair(frame, upd)
+    }
+
+    /** Nombre e ícono de la salida de audio actual. */
+    private fun audioOutput(m: MediaInfo): Pair<String, GlyphView.Kind> {
+        try {
+            if (m.controller.playbackInfo?.playbackType == android.media.session.MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE)
+                return Pair("Transmitiendo", GlyphView.Kind.CAST)
+            val am = ctx.getSystemService(android.media.AudioManager::class.java)
+            val outs = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+            val prefer = intArrayOf(26, 27, android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                android.media.AudioDeviceInfo.TYPE_USB_HEADSET, android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET)
+            for (t in prefer) {
+                val dev = outs.firstOrNull { it.type == t } ?: continue
+                val name = dev.productName?.toString()?.takeIf { it.isNotBlank() && it != android.os.Build.MODEL } ?: "Audífonos"
+                return Pair(name, GlyphView.Kind.HEADPHONES)
+            }
+        } catch (_: Exception) { }
+        return Pair("", GlyphView.Kind.PHONE)
     }
 
     /** Abre el selector de salida de audio del sistema (parlantes, Bluetooth, Chromecast). */

@@ -98,7 +98,8 @@ class NotifListener : NotificationListenerService() {
                 duration = md.getLong(MediaMetadata.METADATA_KEY_DURATION),
                 position = st?.position ?: 0L,
                 positionTime = st?.lastPositionUpdateTime ?: SystemClock.elapsedRealtime(),
-                speed = if ((st?.playbackSpeed ?: 0f) > 0f) st!!.playbackSpeed else 1f
+                speed = if ((st?.playbackSpeed ?: 0f) > 0f) st!!.playbackSpeed else 1f,
+                explicit = md.getLong("android.media.IS_EXPLICIT") == 1L
             )
         )
     }

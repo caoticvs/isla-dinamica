@@ -79,6 +79,13 @@ class SquigglyProgress(context: Context) : View(context) {
     var onDrag: ((Boolean) -> Unit)? = null
 
     private val d = context.resources.displayMetrics.density
+    var strokeDp = 4f
+        set(v) { field = v; wave.strokeWidth = v * d; rest.strokeWidth = v * d }
+    var amplitudeDp = 3.2f
+    var wavelengthDp = 20f
+    var thumbW = 4f
+    var thumbH = 22f
+    var restAlpha = 70
     private val wave = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 4f * d; strokeCap = Paint.Cap.ROUND
     }
@@ -99,8 +106,9 @@ class SquigglyProgress(context: Context) : View(context) {
         val target = if (playing && !dragging) 1f else 0f
         amp += (target - amp) * 0.12f
         val t = (System.nanoTime() - start) / 1_000_000_000f
-        val wl = 20f * d
-        val a = 3.2f * d * amp
+        val wl = wavelengthDp * d
+        val a = amplitudeDp * d * amp
+        rest.alpha = restAlpha
         path.reset()
         path.moveTo(pad, cy)
         var px = pad
@@ -109,10 +117,9 @@ class SquigglyProgress(context: Context) : View(context) {
             px += 2f
         }
         canvas.drawPath(path, wave)
-        if (x + 6f * d < width - pad) canvas.drawLine(x + 6f * d, cy, width - pad, cy, rest)
-        val r = 5f * d
-        rect.set(x - 2f * d, cy - r * 2.2f, x + 2f * d, cy + r * 2.2f)
-        canvas.drawRoundRect(rect, 2f * d, 2f * d, thumb)
+        if (x + (thumbW + 4f) * d < width - pad) canvas.drawLine(x + (thumbW + 4f) * d, cy, width - pad, cy, rest)
+        rect.set(x - thumbW / 2f * d, cy - thumbH / 2f * d, x + thumbW / 2f * d, cy + thumbH / 2f * d)
+        canvas.drawRoundRect(rect, thumbW / 2f * d, thumbW / 2f * d, thumb)
         if (isAttachedToWindow && (playing || abs(amp - target) > 0.01f)) postInvalidateOnAnimation()
     }
     private val rect = RectF()
@@ -297,7 +304,7 @@ fun iconColor(d: android.graphics.drawable.Drawable): Int? {
 
 /** Íconos dibujados a mano, nítidos a cualquier tamaño (estilo Material). */
 class GlyphView(context: Context, var kind: Kind) : View(context) {
-    enum class Kind { PLAY, PAUSE, PREV, NEXT, CAST }
+    enum class Kind { PLAY, PAUSE, PREV, NEXT, CAST, HEADPHONES, PHONE }
     var color: Int = Color.WHITE
         set(v) { field = v; paint.color = v; stroke.color = v; invalidate() }
     private val d = context.resources.displayMetrics.density
@@ -341,6 +348,20 @@ class GlyphView(context: Context, var kind: Kind) : View(context) {
                 stroke.strokeWidth = 2.2f * d; stroke.style = Paint.Style.STROKE
                 canvas.drawPath(p, stroke)
             }
+            Kind.HEADPHONES -> {
+                stroke.strokeWidth = 2.1f * d; stroke.style = Paint.Style.STROKE
+                r.set(X(0.16f), Y(0.14f), X(0.84f), Y(0.82f))
+                canvas.drawArc(r, 180f, 180f, false, stroke)
+                p.moveTo(X(0.16f), Y(0.48f)); p.lineTo(X(0.16f), Y(0.74f)); canvas.drawPath(p, stroke)
+                p.reset(); p.moveTo(X(0.84f), Y(0.48f)); p.lineTo(X(0.84f), Y(0.74f)); canvas.drawPath(p, stroke)
+                r.set(X(0.12f), Y(0.52f), X(0.36f), Y(0.86f)); canvas.drawRoundRect(r, 2.5f * d, 2.5f * d, paint)
+                r.set(X(0.64f), Y(0.52f), X(0.88f), Y(0.86f)); canvas.drawRoundRect(r, 2.5f * d, 2.5f * d, paint)
+            }
+            Kind.PHONE -> {
+                stroke.strokeWidth = 2f * d; stroke.style = Paint.Style.STROKE
+                r.set(X(0.28f), Y(0.10f), X(0.72f), Y(0.90f)); canvas.drawRoundRect(r, 3f * d, 3f * d, stroke)
+                r.set(X(0.42f), Y(0.76f), X(0.58f), Y(0.80f)); canvas.drawRoundRect(r, d, d, paint)
+            }
             Kind.CAST -> {
                 stroke.strokeWidth = 1.9f * d
                 p.moveTo(X(0.14f), Y(0.36f)); p.lineTo(X(0.14f), Y(0.26f)); p.lineTo(X(0.86f), Y(0.26f))
@@ -361,7 +382,7 @@ fun Bitmap.pastel(): Int? {
     val base = iconColor(android.graphics.drawable.BitmapDrawable(null as android.content.res.Resources?, this)) ?: return null
     val hsv = FloatArray(3)
     Color.colorToHSV(base, hsv)
-    hsv[1] = 0.32f; hsv[2] = 0.97f
+    hsv[1] = 0.26f; hsv[2] = 0.97f
     return Color.HSVToColor(hsv)
 }
 
