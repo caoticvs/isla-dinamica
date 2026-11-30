@@ -210,6 +210,13 @@ class IslandController(private val ctx: AccessibilityService) {
      */
     private fun updateTimerRing() {
         if (!::timerRing.isInitialized) return
+        // Mientras la isla está abierta, el contorno se esconde; vuelve al cerrarla
+        val open = mode == Mode.EXPANDED || mode == Mode.PEEK
+        val targetAlpha = if (open) 0f else 1f
+        if (timerRing.alpha != targetAlpha && timerRing.tag != targetAlpha) {
+            timerRing.tag = targetAlpha
+            timerRing.animate().alpha(targetAlpha).setDuration(if (open) 120 else 260).start()
+        }
         if (!prefs.b(Prefs.F_TIMER_RING) || hiddenNow()) {
             if (timerRingSig.isNotEmpty()) { timerRing.stop(); timerRingSig = "" }
             return
@@ -611,6 +618,7 @@ class IslandController(private val ctx: AccessibilityService) {
             }
         }
         refreshDots(newMode == Mode.EXPANDED)
+        updateTimerRing()
 
         // Toques: la isla en reposo deja pasar los toques
         var flags = baseFlags()
