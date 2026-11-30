@@ -30,18 +30,28 @@ class MainActivity : Activity() {
     private lateinit var list: LinearLayout
     private val permRows = ArrayList<() -> Unit>()
 
-    private val BG = 0xFF0E0E11.toInt()
-    private val CARD = 0xFF1A1A1F.toInt()
-    private val GREY = 0xFF9A9AA2.toInt()
-    private val ACCENT = 0xFF7CF29A.toInt()
+    private lateinit var pal: Palette
+    private var BG = 0
+    private var CARD = 0
+    private var GREY = 0
+    private var ACCENT = 0
+    private var TEXT = 0
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        actionBar?.hide()
+        pal = Palette(this, true)
+        BG = pal.background; CARD = pal.surface; GREY = pal.onSurfaceVariant; ACCENT = pal.primary; TEXT = pal.onSurface
         window.statusBarColor = BG
         window.navigationBarColor = BG
+        if (Build.VERSION.SDK_INT >= 30 && !pal.dark) {
+            val f = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(f, f)
+        }
 
         val scroll = ScrollView(this).apply { setBackgroundColor(BG); isFillViewport = true }
         list = LinearLayout(this).apply {
@@ -87,17 +97,17 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------ interfaz
 
-    private fun text(t: String, sp: Float, color: Int = Color.WHITE, bold: Boolean = false) = TextView(this).apply {
+    private fun text(t: String, sp: Float, color: Int = TEXT, bold: Boolean = false) = TextView(this).apply {
         text = t
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
         setTextColor(color)
-        if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = Palette.font(medium = bold, display = sp >= 20f)
     }
 
     private fun card(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = GradientDrawable().apply { setColor(CARD); cornerRadius = dp(20).toFloat() }
-        setPadding(dp(16), dp(8), dp(16), dp(8))
+        background = GradientDrawable().apply { setColor(CARD); cornerRadius = dp(28).toFloat() }
+        setPadding(dp(20), dp(10), dp(20), dp(10))
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .apply { bottomMargin = dp(14) }
         list.addView(this)
@@ -114,11 +124,11 @@ class MainActivity : Activity() {
         text = t
         gravity = Gravity.CENTER
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        setTextColor(if (filled) Color.BLACK else Color.WHITE)
-        setPadding(dp(16), dp(10), dp(16), dp(10))
+        typeface = Palette.font(medium = true)
+        setTextColor(if (filled) pal.onPrimary else pal.onTonal)
+        setPadding(dp(20), dp(12), dp(20), dp(12))
         background = GradientDrawable().apply {
-            setColor(if (filled) ACCENT else 0xFF2C2C33.toInt()); cornerRadius = dp(20).toFloat()
+            setColor(if (filled) pal.primary else pal.tonal); cornerRadius = dp(24).toFloat()
         }
         setOnClickListener { onClick() }
     }
@@ -141,7 +151,7 @@ class MainActivity : Activity() {
         val refresh = {
             val good = ok()
             status.text = if (good) "✓" else "•"
-            status.setTextColor(if (good) ACCENT else 0xFFFF6B6B.toInt())
+            status.setTextColor(if (good) ACCENT else (if (pal.dark) 0xFFFFB4AB.toInt() else 0xFFBA1A1A.toInt()))
             btn.visibility = if (good) View.GONE else View.VISIBLE
         }
         refresh()
@@ -160,6 +170,10 @@ class MainActivity : Activity() {
         val sw = Switch(this).apply {
             isChecked = prefs.b(key, def)
             setOnCheckedChangeListener { _, v -> prefs.put(key, v) }
+            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            thumbTintList = android.content.res.ColorStateList(states, intArrayOf(pal.onPrimary, pal.outline))
+            trackTintList = android.content.res.ColorStateList(states, intArrayOf(pal.primary, if (pal.dark) pal.n1_800 else pal.n1_100))
+            trackTintMode = android.graphics.PorterDuff.Mode.SRC
         }
         row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(sw)
@@ -179,7 +193,8 @@ class MainActivity : Activity() {
             this.max = max - min
             progress = prefs.i(key, def) - min
             progressTintList = android.content.res.ColorStateList.valueOf(ACCENT)
-            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            thumbTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(pal.outline)
             setPadding(dp(4), dp(10), dp(4), dp(10))
         }
         value.text = "${prefs.i(key, def)}$unit"
@@ -203,7 +218,7 @@ class MainActivity : Activity() {
             val cur = prefs.i(key, def)
             dots.forEachIndexed { i, v ->
                 (v.background as GradientDrawable).setStroke(dp(if (colors[i] == cur) 3 else 1),
-                    if (colors[i] == cur) ACCENT else 0xFF44444C.toInt())
+                    if (colors[i] == cur) ACCENT else pal.outline)
             }
         }
         colors.forEach { c ->
@@ -227,7 +242,7 @@ class MainActivity : Activity() {
         section("1 · Permisos")
         val p = card()
         if (Build.VERSION.SDK_INT >= 33) {
-            p.addView(text("En Android 13 o superior, si los interruptores salen bloqueados (\"Ajuste restringido\"): toca el botón de abajo, luego los 3 puntos ⋮ arriba a la derecha y \"Permitir ajustes restringidos\".", 13f, 0xFFFFC56B.toInt()).apply {
+            p.addView(text("En Android 13 o superior, si los interruptores salen bloqueados (\"Ajuste restringido\"): toca el botón de abajo, luego los 3 puntos ⋮ arriba a la derecha y \"Permitir ajustes restringidos\".", 13f, if (pal.dark) pal.a3_200 else pal.onSurfaceVariant).apply {
                 setPadding(0, dp(8), 0, dp(4))
             })
             p.addView(button("Abrir información de la app", false) {
@@ -291,13 +306,15 @@ class MainActivity : Activity() {
 
         section("4 · Estilo y animación")
         val s = card()
+        toggle(s, "Colores Material You", Prefs.F_MY, desc = if (Build.VERSION.SDK_INT >= 31)
+            "Toma los colores de tu fondo de pantalla, como el resto del sistema" else "Requiere Android 12 o superior")
         swatches(s, "Color de la isla", Prefs.COLOR, 0xFF000000.toInt(), listOf(
             0xFF000000.toInt(), 0xFF1C1C1E.toInt(), 0xFF0B1A33.toInt(), 0xFF22103A.toInt(), 0xFF0E2A1E.toInt(), 0xFF3A0E14.toInt()
         ))
-        swatches(s, "Color de acento", Prefs.ACCENT, 0xFF7CF29A.toInt(), listOf(
+        swatches(s, "Color de acento (sin Material You)", Prefs.ACCENT, 0xFF7CF29A.toInt(), listOf(
             0xFF7CF29A.toInt(), 0xFF64D2FF.toInt(), 0xFFBF5AF2.toInt(), 0xFFFF9F0A.toInt(), 0xFFFF375F.toInt(), 0xFFFFFFFF.toInt()
         ))
-        toggle(s, "Teñir con la portada del álbum", Prefs.F_ART_COLOR)
+        toggle(s, "Teñir con la portada del álbum", Prefs.F_ART_COLOR, def = false, desc = "En música usa el color del álbum en lugar de Material You")
         slider(s, "Duración de la animación", Prefs.ANIM, 150, 900, 420, " ms")
         slider(s, "Rebote", Prefs.BOUNCE, 0, 100, 40, " %")
         slider(s, "Tiempo de cada aviso", Prefs.NOTIF_SECS, 2, 15, 5, " s")
@@ -332,7 +349,7 @@ class MainActivity : Activity() {
             h.post {
                 val bl = prefs.blacklist.toMutableSet()
                 val checked = apps.map { it.first in bl }.toBooleanArray()
-                AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                AlertDialog.Builder(this)
                     .setTitle("No mostrar en la isla")
                     .setMultiChoiceItems(apps.map { it.second }.toTypedArray(), checked) { _, w, c ->
                         if (c) bl.add(apps[w].first) else bl.remove(apps[w].first)

@@ -40,7 +40,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.SeekBar
 import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.max
@@ -209,7 +208,7 @@ class IslandController(private val ctx: AccessibilityService) {
         lp.x = dp(prefs.xDp)
         lp.y = dp(prefs.yDp)
         bubbleLp.y = lp.y
-        if (prefs.calibrate) bg.setStroke(dp(1), prefs.accent) else bg.setStroke(0, Color.TRANSPARENT)
+        if (prefs.calibrate) bg.setStroke(dp(1), baseAccent()) else bg.setStroke(0, Color.TRANSPARENT)
         safeUpdate()
     }
 
@@ -603,7 +602,7 @@ class IslandController(private val ctx: AccessibilityService) {
             this.text = text
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
             setTextColor(color)
-            if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = Palette.font(medium = bold)
             maxLines = lines
             ellipsize = TextUtils.TruncateAt.END
             includeFontPadding = false
@@ -623,7 +622,7 @@ class IslandController(private val ctx: AccessibilityService) {
         if (Build.VERSION.SDK_INT >= 24) isCountDown = item.countDown
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
         setTextColor(color)
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = Palette.font(medium = true, display = true)
         includeFontPadding = false
         start()
     }
@@ -642,13 +641,26 @@ class IslandController(private val ctx: AccessibilityService) {
         return v
     }
 
-    private fun pill(text: String, color: Int, textColor: Int = Color.WHITE, onClick: () -> Unit): TextView =
+    private fun pill(text: String, color: Int, textColor: Int = pal.islandOnTonal, onClick: () -> Unit): TextView =
         tv(text, 14f, textColor, bold = true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(10), dp(14), dp(10))
             background = GradientDrawable().apply { setColor(color); cornerRadius = dpf(22f) }
             setOnClickListener { onClick() }
         }
+
+    private val pal get() = Palette(ctx, prefs.b(Prefs.F_MY))
+
+    private fun baseAccent(): Int =
+        if (prefs.b(Prefs.F_MY) && Build.VERSION.SDK_INT >= 31) pal.islandAccent else prefs.accent
+
+    /** Color de texto/ícono legible sobre el acento. */
+    private fun onAccentFor(c: Int): Int {
+        val p = pal
+        if (prefs.b(Prefs.F_MY) && Build.VERSION.SDK_INT >= 31 && c == p.islandAccent) return p.islandOnAccent
+        val lum = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255
+        return if (lum > 0.6) Palette.blend(c, Color.BLACK, 0.8f) else Color.WHITE
+    }
 
     private fun fmt(ms: Long): String {
         val s = (ms / 1000).coerceAtLeast(0)
@@ -660,8 +672,8 @@ class IslandController(private val ctx: AccessibilityService) {
         ItemType.TIMER -> ORANGE
         ItemType.CHARGING -> GREEN
         ItemType.LOWBAT -> RED
-        ItemType.MEDIA -> if (prefs.b(Prefs.F_ART_COLOR) && s.media?.art != null) s.media.art.vividColor() else prefs.accent
-        else -> prefs.accent
+        ItemType.MEDIA -> if (prefs.b(Prefs.F_ART_COLOR, false) && s.media?.art != null) s.media.art.vividColor() else baseAccent()
+        else -> baseAccent()
     }
 
     // ---- Compacta: icono a la izquierda, dato a la derecha
@@ -736,8 +748,8 @@ class IslandController(private val ctx: AccessibilityService) {
         r.setPadding(dp(12), dp(10), dp(16), dp(10))
         r.addView(img(it.largeIcon ?: it.icon, dp(46)))
         val c = col()
-        c.addView(tv(it.title.ifEmpty { it.appName }, 15f, Color.WHITE, bold = true))
-        c.addView(tv(it.text, 13.5f, 0xFFB5B5B8.toInt(), lines = 1).apply { setPadding(0, dp(3), 0, 0) })
+        c.addView(tv(it.title.ifEmpty { it.appName }, 15f, pal.islandText, bold = true))
+        c.addView(tv(it.text, 13.5f, pal.islandSubtext, lines = 1).apply { setPadding(0, dp(3), 0, 0) })
         r.addView(weighted(c, dp(12)))
         if (it.largeIcon != null && it.icon != null) {
             r.addView(img(it.icon, dp(20), dpf(5f)).apply {
@@ -753,9 +765,9 @@ class IslandController(private val ctx: AccessibilityService) {
         val c = col()
         c.setPadding(dp(18), dp(16), dp(18), dp(16))
         var upd: (() -> Unit)? = null
-        val grey = 0xFFB5B5B8.toInt()
+        val grey = pal.islandSubtext
         val accent = accentFor(s)
-        val btnBg = 0xFF2C2C2E.toInt()
+        val btnBg = pal.islandTonal
 
         fun actionsRow(item: IslandItem, colorize: Boolean) {
             val acts = item.actions.filter { a -> a != item.replyAction && a.actionIntent != null }.take(3)
@@ -795,7 +807,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 body.gravity = Gravity.TOP
                 if (it.largeIcon != null) body.addView(img(it.largeIcon, dp(46)))
                 val txt = col()
-                txt.addView(tv(it.title, 16f, Color.WHITE, bold = true, lines = 2))
+                txt.addView(tv(it.title, 16f, pal.islandText, bold = true, lines = 2))
                 txt.addView(tv(it.text, 14f, grey, lines = 6).apply { setPadding(0, dp(4), 0, 0) })
                 body.addView(weighted(txt, if (it.largeIcon != null) dp(12) else 0))
                 c.addView(body)
@@ -807,7 +819,7 @@ class IslandController(private val ctx: AccessibilityService) {
                     val et = EditText(ctx).apply {
                         hint = "Responder…"
                         setHintTextColor(0xFF77777A.toInt())
-                        setTextColor(Color.WHITE)
+                        setTextColor(pal.islandText)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                         background = GradientDrawable().apply { setColor(btnBg); cornerRadius = dpf(22f) }
                         setPadding(dp(16), dp(10), dp(16), dp(10))
@@ -837,7 +849,7 @@ class IslandController(private val ctx: AccessibilityService) {
                         if (id == EditorInfo.IME_ACTION_SEND) { send(); true } else false
                     }
                     rr.addView(weighted(et))
-                    rr.addView(pill("Enviar", accent, Color.BLACK) { send() }.apply {
+                    rr.addView(pill("Enviar", accent, onAccentFor(accent)) { send() }.apply {
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) }
                     })
                     c.addView(rr)
@@ -851,34 +863,24 @@ class IslandController(private val ctx: AccessibilityService) {
                 val artD = m.art?.let { android.graphics.drawable.BitmapDrawable(ctx.resources, it) } ?: appIcon(m.pkg)
                 top.addView(img(artD, dp(62), dpf(14f)))
                 val txt = col()
-                txt.addView(tv(m.title, 16f, Color.WHITE, bold = true))
+                txt.addView(tv(m.title, 16f, pal.islandText, bold = true))
                 txt.addView(tv(m.artist, 14f, grey).apply { setPadding(0, dp(3), 0, 0) })
                 top.addView(weighted(txt, dp(14)))
                 val wave = WaveView(ctx).apply { color = accent; playing = m.playing }
                 top.addView(wave, LinearLayout.LayoutParams(dp(26), dp(22)))
                 c.addView(top)
 
-                val seek = SeekBar(ctx).apply {
-                    max = 1000
-                    progressTintList = android.content.res.ColorStateList.valueOf(accent)
-                    thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
-                    progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0xFF555555.toInt())
-                    setPadding(dp(4), 0, dp(4), 0)
-                }
+                val seek = SquigglyProgress(ctx).apply { color = accent; playing = m.playing }
                 var dragging = false
-                seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {}
-                    override fun onStartTrackingTouch(sb: SeekBar) { dragging = true; lastTouch = SystemClock.elapsedRealtime() }
-                    override fun onStopTrackingTouch(sb: SeekBar) {
-                        dragging = false
-                        val mm = shown?.media ?: return
-                        if (mm.duration > 0) mm.controller.transportControls.seekTo(mm.duration * sb.progress / 1000)
-                    }
-                })
+                seek.onDrag = { d -> dragging = d; lastTouch = SystemClock.elapsedRealtime() }
+                seek.onSeek = { f ->
+                    shown?.media?.let { mm -> if (mm.duration > 0) mm.controller.transportControls.seekTo((mm.duration * f).toLong()) }
+                }
                 val seekWrap = col()
-                seekWrap.setPadding(0, dp(16), 0, 0)
-                seekWrap.addView(seek, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(24)))
+                seekWrap.setPadding(0, dp(14), 0, 0)
+                seekWrap.addView(seek, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)))
                 val times = row()
+                times.setPadding(dp(6), 0, dp(6), 0)
                 val tPos = tv("0:00", 11.5f, grey)
                 val tDur = tv("0:00", 11.5f, grey)
                 times.addView(tPos); times.addView(spacer()); times.addView(tDur)
@@ -887,30 +889,50 @@ class IslandController(private val ctx: AccessibilityService) {
 
                 val ctrl = row()
                 ctrl.gravity = Gravity.CENTER
-                ctrl.setPadding(0, dp(10), 0, 0)
+                ctrl.setPadding(0, dp(12), 0, 0)
                 fun ctl(res: Int, size: Int, onClick: () -> Unit): ImageView = ImageView(ctx).apply {
                     setImageResource(res)
-                    setColorFilter(Color.WHITE)
+                    setColorFilter(pal.islandText)
                     scaleType = ImageView.ScaleType.FIT_CENTER
-                    setPadding(dp(8), dp(8), dp(8), dp(8))
-                    layoutParams = LinearLayout.LayoutParams(size, size).apply { leftMargin = dp(18); rightMargin = dp(18) }
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(size, size).apply { leftMargin = dp(16); rightMargin = dp(16) }
                     setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); haptic(); onClick() }
                 }
                 val prev = ctl(android.R.drawable.ic_media_previous, dp(48)) { shown?.media?.controller?.transportControls?.skipToPrevious() }
-                val play = ctl(android.R.drawable.ic_media_pause, dp(58)) {
+                // Botón de play estilo Pixel: cuadrado redondeado que se vuelve círculo al pausar
+                val playSize = dp(60)
+                val playBg = GradientDrawable().apply { setColor(accent); cornerRadius = if (m.playing) dpf(18f) else playSize / 2f }
+                val play = ctl(android.R.drawable.ic_media_pause, playSize) {
                     val mm = shown?.media ?: return@ctl
                     if (mm.playing) mm.controller.transportControls.pause() else mm.controller.transportControls.play()
+                }.apply {
+                    background = playBg
+                    setColorFilter(onAccentFor(accent))
+                    setPadding(dp(17), dp(17), dp(17), dp(17))
                 }
                 val next = ctl(android.R.drawable.ic_media_next, dp(48)) { shown?.media?.controller?.transportControls?.skipToNext() }
                 ctrl.addView(prev); ctrl.addView(play); ctrl.addView(next)
                 c.addView(ctrl)
 
+                var wasPlaying = m.playing
                 upd = {
                     shown?.media?.let { mm ->
                         wave.playing = mm.playing
+                        seek.playing = mm.playing
                         play.setImageResource(if (mm.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+                        if (mm.playing != wasPlaying) {
+                            wasPlaying = mm.playing
+                            val from = playBg.cornerRadius
+                            val to = if (mm.playing) dpf(18f) else playSize / 2f
+                            ValueAnimator.ofFloat(from, to).apply {
+                                duration = 350
+                                interpolator = OvershootInterpolator(1.5f)
+                                addUpdateListener { a -> playBg.cornerRadius = a.animatedValue as Float }
+                                start()
+                            }
+                        }
                         val pos = mm.livePosition()
-                        if (!dragging && mm.duration > 0) seek.progress = (pos * 1000 / mm.duration).toInt()
+                        if (!dragging && mm.duration > 0) seek.progress = pos.toFloat() / mm.duration
                         tPos.text = fmt(pos)
                         tDur.text = if (mm.duration > 0) fmt(mm.duration) else "--:--"
                     }
@@ -923,7 +945,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 val top = row()
                 top.addView(img(it.largeIcon ?: it.icon, dp(52)))
                 val txt = col()
-                txt.addView(tv(it.title.ifEmpty { "Llamada" }, 17f, Color.WHITE, bold = true))
+                txt.addView(tv(it.title.ifEmpty { "Llamada" }, 17f, pal.islandText, bold = true))
                 if (it.showChrono) txt.addView(chrono(it, 14f, GREEN).apply { setPadding(0, dp(4), 0, 0) })
                 else txt.addView(tv(it.text.ifEmpty { "Llamada entrante" }, 14f, grey).apply { setPadding(0, dp(4), 0, 0) })
                 top.addView(weighted(txt, dp(14)))
@@ -948,7 +970,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 head.addView(img(it.icon, dp(18), dpf(5f)))
                 head.addView(tv(it.appName, 12.5f, grey).apply { setPadding(dp(8), 0, 0, 0) })
                 c.addView(head)
-                c.addView(tv(it.title, 16f, Color.WHITE, bold = true, lines = 2).apply { setPadding(0, dp(10), 0, 0) })
+                c.addView(tv(it.title, 16f, pal.islandText, bold = true, lines = 2).apply { setPadding(0, dp(10), 0, 0) })
                 if (it.text.isNotEmpty()) c.addView(tv(it.text, 13.5f, grey, lines = 2).apply { setPadding(0, dp(4), 0, 0) })
                 val pb = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
                     progressTintList = android.content.res.ColorStateList.valueOf(accent)
@@ -968,7 +990,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 val it = s.item!!
                 val top = row()
                 top.addView(tv("${it.level}%", 38f, accent, bold = true))
-                top.addView(tv(if (s.type == ItemType.CHARGING) "  Cargando" else "  Batería baja", 16f, Color.WHITE))
+                top.addView(tv(if (s.type == ItemType.CHARGING) "  Cargando" else "  Batería baja", 16f, pal.islandText))
                 c.addView(top)
                 val pb = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
                     progressTintList = android.content.res.ColorStateList.valueOf(accent)

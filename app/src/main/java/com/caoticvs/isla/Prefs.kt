@@ -21,6 +21,7 @@ class Prefs(context: Context) {
         const val F_REPLY = "f_reply"
         const val F_HAPTIC = "f_haptic"
         const val F_ART_COLOR = "f_art_color"
+        const val F_MY = "f_my"
         const val HIDE_IDLE = "hide_idle"
         const val HIDE_LANDSCAPE = "hide_landscape"
         const val SHOW_LOCK = "show_lock"

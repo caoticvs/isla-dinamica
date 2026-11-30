@@ -64,3 +64,70 @@ fun Bitmap.vividColor(): Int {
         Color.HSVToColor(hsv)
     } catch (_: Exception) { Color.WHITE }
 }
+
+/** Barra de progreso ondulada como el reproductor de los Pixel. Se puede arrastrar para adelantar. */
+class SquigglyProgress(context: Context) : View(context) {
+    var progress = 0f          // 0..1
+        set(v) { field = v.coerceIn(0f, 1f); invalidate() }
+    var playing = true
+        set(v) { field = v; invalidate() }
+    var color: Int = Color.WHITE
+        set(v) { field = v; wave.color = v; thumb.color = v; rest.color = v; rest.alpha = 70; invalidate() }
+    var onSeek: ((Float) -> Unit)? = null
+    var onDrag: ((Boolean) -> Unit)? = null
+
+    private val d = context.resources.displayMetrics.density
+    private val wave = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 4f * d; strokeCap = Paint.Cap.ROUND
+    }
+    private val rest = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 4f * d; strokeCap = Paint.Cap.ROUND; alpha = 70
+    }
+    private val thumb = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = android.graphics.Path()
+    private var amp = 1f
+    private var dragging = false
+    private val start = System.nanoTime()
+
+    override fun onDraw(canvas: Canvas) {
+        val pad = 8f * d
+        val w = width - pad * 2
+        val cy = height / 2f
+        val x = pad + w * progress
+        val target = if (playing && !dragging) 1f else 0f
+        amp += (target - amp) * 0.12f
+        val t = (System.nanoTime() - start) / 1_000_000_000f
+        val wl = 20f * d
+        val a = 3.2f * d * amp
+        path.reset()
+        path.moveTo(pad, cy)
+        var px = pad
+        while (px <= x) {
+            path.lineTo(px, cy + a * sin(((px - pad) / wl - t * 0.9f) * 2f * Math.PI.toFloat()))
+            px += 2f
+        }
+        canvas.drawPath(path, wave)
+        if (x + 6f * d < width - pad) canvas.drawLine(x + 6f * d, cy, width - pad, cy, rest)
+        val r = 5f * d
+        rect.set(x - 2f * d, cy - r * 2.2f, x + 2f * d, cy + r * 2.2f)
+        canvas.drawRoundRect(rect, 2f * d, 2f * d, thumb)
+        if (isAttachedToWindow && (playing || abs(amp - target) > 0.01f)) postInvalidateOnAnimation()
+    }
+    private val rect = RectF()
+
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        val pad = 8f * d
+        val p = ((e.x - pad) / (width - pad * 2)).coerceIn(0f, 1f)
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                dragging = true; onDrag?.invoke(true); parent?.requestDisallowInterceptTouchEvent(true); progress = p
+            }
+            android.view.MotionEvent.ACTION_MOVE -> progress = p
+            android.view.MotionEvent.ACTION_UP -> {
+                progress = p; dragging = false; onDrag?.invoke(false); onSeek?.invoke(p); invalidate()
+            }
+            android.view.MotionEvent.ACTION_CANCEL -> { dragging = false; onDrag?.invoke(false) }
+        }
+        return true
+    }
+}
