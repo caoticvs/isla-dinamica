@@ -172,3 +172,111 @@ class BatteryGlyph(context: Context) : View(context) {
         if (abs(level - shown) > 0.5f) postInvalidateOnAnimation()
     }
 }
+
+/** Anillo de luz que rodea el hueco de la cámara cuando llega una notificación. */
+class RingView(context: Context) : View(context) {
+    private val d = context.resources.displayMetrics.density
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+        maskFilter = android.graphics.BlurMaskFilter(7f * d, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val shape = android.graphics.Path()
+    private val seg = android.graphics.Path()
+    private val pm = android.graphics.PathMeasure()
+    private var startNs = 0L
+    private var totalMs = 2500L
+    private var running = false
+    var thicknessDp = 3f
+    var onEnd: (() -> Unit)? = null
+
+    init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+
+    /** hole: rectángulo del hueco en coordenadas de esta vista. */
+    fun play(color: Int, hole: RectF, circle: Boolean, durationMs: Long) {
+        glow.color = color; line.color = color
+        val gap = 3.5f * d
+        val r = RectF(hole.left - gap, hole.top - gap, hole.right + gap, hole.bottom + gap)
+        shape.reset()
+        if (circle) {
+            // Empieza arriba y gira en sentido horario
+            shape.addArc(r, -90f, 359.9f)
+        } else {
+            shape.addRoundRect(r, r.height() / 2f, r.height() / 2f, android.graphics.Path.Direction.CW)
+        }
+        pm.setPath(shape, false)
+        totalMs = durationMs
+        startNs = System.nanoTime()
+        running = true
+        alpha = 1f
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (!running) return
+        val t = ((System.nanoTime() - startNs) / 1_000_000f) / totalMs
+        if (t >= 1f) { running = false; onEnd?.invoke(); return }
+        val len = pm.length
+        val sweepEnd = 0.22f
+        val fadeStart = 0.82f
+        val sw = thicknessDp * d
+        var a = 1f
+        var width = sw
+        seg.reset()
+        if (t < sweepEnd) {
+            // 1) El anillo se dibuja girando alrededor de la cámara
+            val p = t / sweepEnd
+            val eased = 1f - (1f - p) * (1f - p) * (1f - p)
+            pm.getSegment(0f, len * eased, seg, true)
+        } else {
+            // 2) Late suavemente  3) se apaga
+            pm.getSegment(0f, len, seg, true)
+            val pulse = sin(((t - sweepEnd) / (fadeStart - sweepEnd)) * Math.PI.toFloat() * 4f)
+            width = sw * (1f + 0.35f * abs(pulse))
+            if (t > fadeStart) a = 1f - (t - fadeStart) / (1f - fadeStart)
+        }
+        glow.strokeWidth = width * 2.6f
+        glow.alpha = (190 * a).toInt()
+        line.strokeWidth = width
+        line.alpha = (255 * a).toInt()
+        canvas.drawPath(seg, glow)
+        canvas.drawPath(seg, line)
+        postInvalidateOnAnimation()
+    }
+}
+
+/** Color representativo del ícono de una app (el tono más vivo). */
+fun iconColor(d: android.graphics.drawable.Drawable): Int? {
+    return try {
+        val size = 32
+        val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        d.setBounds(0, 0, size, size)
+        d.draw(c)
+        val hsv = FloatArray(3)
+        var best = -1f
+        var bestColor = 0
+        val hist = HashMap<Int, Float>()
+        for (y in 0 until size) for (x in 0 until size) {
+            val px = b.getPixel(x, y)
+            if (Color.alpha(px) < 200) continue
+            Color.colorToHSV(px, hsv)
+            val score = hsv[1] * hsv[2]
+            if (score < 0.25f) continue
+            val bucket = (hsv[0] / 20f).toInt()
+            hist[bucket] = (hist[bucket] ?: 0f) + score
+        }
+        val top = hist.maxByOrNull { it.value } ?: return null
+        for (y in 0 until size) for (x in 0 until size) {
+            val px = b.getPixel(x, y)
+            if (Color.alpha(px) < 200) continue
+            Color.colorToHSV(px, hsv)
+            if ((hsv[0] / 20f).toInt() != top.key) continue
+            val score = hsv[1] * hsv[2]
+            if (score > best) { best = score; bestColor = px }
+        }
+        Color.colorToHSV(bestColor, hsv)
+        hsv[1] = hsv[1].coerceIn(0.5f, 1f); hsv[2] = hsv[2].coerceIn(0.9f, 1f)
+        Color.HSVToColor(hsv)
+    } catch (_: Exception) { null }
+}

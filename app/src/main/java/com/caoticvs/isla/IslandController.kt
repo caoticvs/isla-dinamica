@@ -87,6 +87,9 @@ class IslandController(private val ctx: AccessibilityService) {
     private var replyField: EditText? = null
 
     private val busListener: () -> Unit = { render() }
+    private lateinit var ringView: RingView
+    private lateinit var ringLp: WindowManager.LayoutParams
+    private val iconColors = HashMap<String, Int>()
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         applyGeometry(); render(force = true)
     }
@@ -108,6 +111,59 @@ class IslandController(private val ctx: AccessibilityService) {
     private val idleH get() = dp(prefs.heightDp)
     private val compactW get() = min(dp(prefs.widthDp + prefs.compactExtraDp), wideW)
     private val compactH get() = max(idleH, dp(28))
+
+    // ------------------------------------------------------------ anillo de la cámara
+
+    /** Rectángulo real del hueco de la cámara (en píxeles de pantalla). */
+    private fun cameraHole(): Pair<android.graphics.Rect, Boolean> {
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                val cut = wm.currentWindowMetrics.windowInsets.displayCutout
+                val r = cut?.boundingRectTop
+                if (r != null && !r.isEmpty) {
+                    val circle = abs(r.width() - r.height()) <= max(r.width(), r.height()) * 0.25f
+                    return Pair(r, circle)
+                }
+            } catch (_: Exception) { }
+        }
+        // Sin datos del sistema: usar la isla en reposo
+        val cx = screenW / 2 + lp.x
+        val r = android.graphics.Rect(cx - idleW / 2, lp.y, cx + idleW / 2, lp.y + idleH)
+        return Pair(r, false)
+    }
+
+    private fun ringColorFor(pkg: String): Int {
+        val custom = prefs.sp.getInt("ring_$pkg", 0)
+        if (custom != 0) return custom
+        if (prefs.b(Prefs.F_RING_AUTO)) {
+            iconColors[pkg]?.let { return it }
+            val c = appIcon(pkg)?.let { iconColor(it) }
+            if (c != null) { iconColors[pkg] = c; return c }
+        }
+        return baseAccent()
+    }
+
+    fun ring(pkg: String) {
+        if (!::ringView.isInitialized) return
+        val (hole, circle) = cameraHole()
+        val m = dp(22)
+        ringLp.x = hole.left - m
+        ringLp.y = hole.top - m
+        ringLp.width = hole.width() + m * 2
+        ringLp.height = hole.height() + m * 2
+        try { wm.updateViewLayout(ringView, ringLp) } catch (_: Exception) { }
+        ringView.thicknessDp = prefs.i(Prefs.RING_W, 3).toFloat()
+        ringView.visibility = View.VISIBLE
+        val hr = android.graphics.RectF(m.toFloat(), m.toFloat(), (m + hole.width()).toFloat(), (m + hole.height()).toFloat())
+        ringView.play(ringColorFor(pkg), hr, circle, max(1800L, prefs.notifSecs * 700L))
+        haptic()
+    }
+
+    private fun openShade() {
+        if (!prefs.b(Prefs.F_TAP_SHADE)) return
+        haptic()
+        ctx.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+    }
 
     /** Espacio arriba para que el texto no quede detrás de la cámara. */
     private fun cameraGap(): Int = idleH + dp(4)
@@ -176,6 +232,21 @@ class IslandController(private val ctx: AccessibilityService) {
         }
         wm.addView(bubble, bubbleLp)
 
+        ringView = RingView(ctx).apply { visibility = View.GONE }
+        ringLp = WindowManager.LayoutParams(
+            1, 1,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            baseFlags() or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = lp.layoutInDisplayCutoutMode
+            if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+            windowAnimations = 0
+        }
+        ringView.onEnd = { ringView.visibility = View.GONE }
+        wm.addView(ringView, ringLp)
+
         applyGeometry()
         IslandBus.listen(busListener)
         prefs.sp.registerOnSharedPreferenceChangeListener(prefListener)
@@ -190,6 +261,7 @@ class IslandController(private val ctx: AccessibilityService) {
         anim?.cancel()
         try { wm.removeView(root) } catch (_: Exception) { }
         try { wm.removeView(bubble) } catch (_: Exception) { }
+        try { wm.removeView(ringView) } catch (_: Exception) { }
     }
 
     fun onConfigChanged(c: Configuration) {
@@ -255,6 +327,16 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private fun render(force: Boolean = false) {
         if (!::root.isInitialized) return
+        // Modo anillo: la notificación la muestra el sistema; aquí solo iluminamos la cámara
+        if (prefs.b(Prefs.F_RING)) {
+            while (true) {
+                val f = IslandBus.transient.firstOrNull() ?: break
+                if (f.type != ItemType.NOTIFICATION) break
+                IslandBus.transient.removeFirst()
+                if (transientKey == f.key) transientKey = null
+                if (!hiddenNow()) ring(f.pkg)
+            }
+        }
         if (hiddenNow()) {
             root.visibility = View.GONE
             setBubble(null)
@@ -383,7 +465,7 @@ class IslandController(private val ctx: AccessibilityService) {
 
         // Toques: la isla en reposo deja pasar los toques
         var flags = baseFlags()
-        if (newMode == Mode.IDLE) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        if (newMode == Mode.IDLE && !prefs.b(Prefs.F_TAP_SHADE)) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         if (newMode == Mode.EXPANDED) flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         if (newMode == Mode.IDLE && prefs.b(Prefs.HIDE_IDLE, false) && !prefs.calibrate) {
             root.alpha = 0f
@@ -501,6 +583,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 lastTouch = SystemClock.elapsedRealtime()
                 when (mode) {
                     Mode.COMPACT, Mode.PEEK -> expand()
+                    Mode.IDLE -> openShade()
                     Mode.EXPANDED -> { openCurrent(); collapse() }
                     else -> {}
                 }
@@ -521,6 +604,7 @@ class IslandController(private val ctx: AccessibilityService) {
                         return true
                     }
                     if (vy > 600 && (mode == Mode.COMPACT || mode == Mode.PEEK)) { expand(); return true }
+                    if (vy > 300 && mode == Mode.IDLE) { openShade(); return true }
                 } else if (mode == Mode.COMPACT && shown?.media != null && abs(vx) > 600) {
                     val tc = shown!!.media!!.controller.transportControls
                     if (vx < 0) tc.skipToNext() else tc.skipToPrevious()

@@ -116,10 +116,12 @@ class NotifListener : NotificationListenerService() {
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
     } catch (_: PackageManager.NameNotFoundException) { pkg }
 
+    private fun n0(sbn: StatusBarNotification): String = sbn.notification.channelId ?: ""
+
     private fun handle(sbn: StatusBarNotification, initial: Boolean) {
         if (!::prefs.isInitialized) prefs = Prefs(this)
         val pkg = sbn.packageName
-        if (pkg == packageName || pkg in prefs.blacklist) return
+        if ((pkg == packageName && n0(sbn) != "prueba") || pkg in prefs.blacklist) return
         val n = sbn.notification
         val ex = n.extras
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return

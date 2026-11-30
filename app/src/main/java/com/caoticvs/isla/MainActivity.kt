@@ -268,14 +268,7 @@ class MainActivity : Activity() {
                 AlertDialog.Builder(this).setMessage("Primero activa el permiso de Accesibilidad.").setPositiveButton("OK", null).show()
                 return@button
             }
-            IslandBus.pushTransient(
-                IslandItem(
-                    key = "test" + System.currentTimeMillis(), type = ItemType.NOTIFICATION, pkg = packageName,
-                    appName = "Isla Dinámica", icon = applicationInfo.loadIcon(packageManager),
-                    title = "¡Así se ve un aviso!",
-                    text = "Tócalo para expandir, desliza hacia arriba para descartarlo o mantén presionado para abrir la app."
-                )
-            )
+            postTest()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(4); bottomMargin = dp(10)
@@ -291,7 +284,19 @@ class MainActivity : Activity() {
         slider(g, "Ancho extra con actividad", Prefs.COMPACT_EXTRA, 40, 240, 110, " dp")
         slider(g, "Redondez", Prefs.ROUND, 0, 100, 100, " %")
 
-        section("3 · Funciones")
+        section("3 · Notificaciones")
+        val n = card()
+        toggle(n, "Anillo de luz en la cámara", Prefs.F_RING, desc = "Al llegar una notificación se ilumina el hueco de la cámara y ves la notificación normal del sistema. Apagado: se muestra una tarjeta dentro de la isla")
+        toggle(n, "Tocar la cámara abre las notificaciones", Prefs.F_TAP_SHADE, desc = "También deslizando hacia abajo desde la cámara")
+        toggle(n, "Color automático según la app", Prefs.F_RING_AUTO, desc = "Toma el color del ícono (verde para WhatsApp, rojo para Gmail…). Apagado: usa Material You")
+        slider(n, "Grosor del anillo", Prefs.RING_W, 2, 8, 3, " dp")
+        n.addView(button("Elegir color del anillo por app", false) { pickRingApp() }.apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8); bottomMargin = dp(10)
+            }
+        })
+
+        section("4 · Funciones")
         val f = card()
         toggle(f, "Notificaciones", Prefs.F_NOTIF, desc = "WhatsApp, mensajes, correos…")
         toggle(f, "Responder desde la isla", Prefs.F_REPLY, desc = "Escribe la respuesta sin abrir la app")
@@ -304,7 +309,7 @@ class MainActivity : Activity() {
         toggle(f, "Isla doble", Prefs.F_DUAL, desc = "Una burbuja al lado cuando hay dos actividades. Tócala para alternar")
         toggle(f, "Vibración", Prefs.F_HAPTIC)
 
-        section("4 · Estilo y animación")
+        section("5 · Estilo y animación")
         val s = card()
         toggle(s, "Colores Material You", Prefs.F_MY, desc = if (Build.VERSION.SDK_INT >= 31)
             "Toma los colores de tu fondo de pantalla, como el resto del sistema" else "Requiere Android 12 o superior")
@@ -319,7 +324,7 @@ class MainActivity : Activity() {
         slider(s, "Rebote", Prefs.BOUNCE, 0, 100, 40, " %")
         slider(s, "Tiempo de cada aviso", Prefs.NOTIF_SECS, 2, 15, 5, " s")
 
-        section("5 · Comportamiento")
+        section("6 · Comportamiento")
         val b = card()
         toggle(b, "Ocultar cuando no hay nada", Prefs.HIDE_IDLE, def = false, desc = "Si no, queda una píldora negra sobre la cámara")
         toggle(b, "Ocultar en horizontal", Prefs.HIDE_LANDSCAPE, desc = "Videos y juegos")
@@ -333,6 +338,107 @@ class MainActivity : Activity() {
         list.addView(text("Gestos: toca para expandir · mantén presionado para abrir la app · desliza arriba para ocultar · desliza abajo para expandir · en música desliza a los lados para cambiar de canción.", 13f, GREY).apply {
             setPadding(dp(6), dp(6), dp(6), 0)
         })
+    }
+
+    private fun loadApps(done: (List<Pair<String, String>>) -> Unit) {
+        val h = Handler(Looper.getMainLooper())
+        Thread {
+            val pm = packageManager
+            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            @Suppress("DEPRECATION")
+            val apps = pm.queryIntentActivities(i, PackageManager.MATCH_ALL)
+                .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+                .distinctBy { it.first }
+                .filter { it.first != packageName }
+                .sortedBy { it.second.lowercase() }
+            h.post { done(apps) }
+        }.start()
+    }
+
+    private val ringColors = listOf(
+        "Automático" to 0,
+        "Verde" to 0xFF34C759.toInt(), "Azul" to 0xFF0A84FF.toInt(), "Celeste" to 0xFF64D2FF.toInt(),
+        "Morado" to 0xFFBF5AF2.toInt(), "Rosado" to 0xFFFF375F.toInt(), "Rojo" to 0xFFFF453A.toInt(),
+        "Naranja" to 0xFFFF9F0A.toInt(), "Amarillo" to 0xFFFFD60A.toInt(), "Blanco" to 0xFFFFFFFF.toInt()
+    )
+
+    private fun pickRingApp() {
+        loadApps { apps ->
+            val labels = apps.map { (pkg, name) ->
+                val c = prefs.sp.getInt("ring_$pkg", 0)
+                if (c == 0) name else "$name  ●"
+            }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("Color del anillo por app")
+                .setItems(labels) { _, w -> pickRingColor(apps[w].first, apps[w].second) }
+                .setNegativeButton("Cerrar", null)
+                .show()
+        }
+    }
+
+    private fun pickRingColor(pkg: String, name: String) {
+        val cur = prefs.sp.getInt("ring_$pkg", 0)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8)) }
+        var dialog: AlertDialog? = null
+        ringColors.chunked(5).forEach { rowColors ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, dp(8)) }
+            rowColors.forEach { (label, c) ->
+                val v = TextView(this).apply {
+                    gravity = Gravity.CENTER
+                    text = if (c == 0) "A" else ""
+                    setTextColor(pal.onTonal)
+                    typeface = Palette.font(medium = true)
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(if (c == 0) pal.tonal else c)
+                        setStroke(dp(if (c == cur) 3 else 1), if (c == cur) ACCENT else pal.outline)
+                    }
+                    contentDescription = label
+                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(12) }
+                    setOnClickListener {
+                        prefs.sp.edit().putInt("ring_$pkg", c).apply()
+                        dialog?.dismiss()
+                    }
+                }
+                row.addView(v)
+            }
+            box.addView(row)
+        }
+        box.addView(text("A = automático (color del ícono)", 12.5f, GREY).apply { setPadding(0, dp(6), 0, 0) })
+        dialog = AlertDialog.Builder(this).setTitle(name).setView(box).setNegativeButton("Cancelar", null).show()
+    }
+
+    /** Publica una notificación real del sistema para probar el anillo o la tarjeta. */
+    private fun postTest() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+            return
+        }
+        if (!notifOk()) {
+            AlertDialog.Builder(this).setMessage("Activa también el Acceso a notificaciones.").setPositiveButton("OK", null).show()
+            return
+        }
+        val nm = getSystemService(android.app.NotificationManager::class.java)
+        nm.createNotificationChannel(
+            android.app.NotificationChannel("prueba", "Pruebas", android.app.NotificationManager.IMPORTANCE_HIGH)
+        )
+        val pi = android.app.PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE)
+        val n = android.app.Notification.Builder(this, "prueba")
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("¡Así llega una notificación!")
+            .setContentText("Mira el anillo alrededor de la cámara. Toca la cámara para abrir las notificaciones.")
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        // Se publica con un pequeño retraso para que salgas de esta pantalla si quieres verla desde el inicio
+        Handler(Looper.getMainLooper()).postDelayed({ nm.notify(77, n) }, 1200)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 7 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) postTest()
     }
 
     private fun pickApps() {
