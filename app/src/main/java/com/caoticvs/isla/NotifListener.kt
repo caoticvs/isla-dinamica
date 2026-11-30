@@ -149,6 +149,34 @@ class NotifListener : NotificationListenerService() {
         }
     }
 
+    /** Abre la vista personalizada de la notificación y busca un cronómetro o un texto con la hora. */
+    private fun readCustomTime(n: Notification): Triple<Long?, Boolean, String>? {
+        @Suppress("DEPRECATION")
+        val views = listOfNotNull(n.contentView, n.bigContentView)
+        for (rv in views) {
+            try {
+                val root = rv.apply(this, android.widget.FrameLayout(this))
+                var found: Triple<Long?, Boolean, String>? = null
+                fun walk(v: android.view.View) {
+                    if (found != null) return
+                    if (v is android.widget.Chronometer) {
+                        val whenMs = v.base - android.os.SystemClock.elapsedRealtime() + System.currentTimeMillis()
+                        found = Triple(whenMs, Build.VERSION.SDK_INT >= 24 && v.isCountDown, "")
+                        return
+                    }
+                    if (v is android.widget.TextView) {
+                        val m = Regex("""^\s*-?\d{1,2}(:\d{2}){1,2}(\.\d+)?\s*$""").find(v.text?.toString() ?: "")
+                        if (m != null) { found = Triple(null, false, m.value.trim()); return }
+                    }
+                    if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+                }
+                walk(root)
+                if (found != null) return found
+            } catch (_: Exception) { }
+        }
+        return null
+    }
+
     private fun n0(sbn: StatusBarNotification): String = sbn.notification.channelId ?: ""
 
     private fun handle(sbn: StatusBarNotification, initial: Boolean) {
@@ -206,7 +234,16 @@ class NotifListener : NotificationListenerService() {
             val m = Regex("""\d{1,2}(:\d{2}){1,2}""").find(title + " " + text)
             if (m != null) badge = m.value
         }
-        val cd = Build.VERSION.SDK_INT >= 24 && ex.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)
+        var cd = Build.VERSION.SDK_INT >= 24 && ex.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)
+        var chronoOn = chrono
+        var whenMs = n.`when`
+        if (!chrono && clockApp && ongoing) {
+            // El Reloj dibuja su tiempo en una vista propia: la abrimos y leemos su cronómetro
+            readCustomTime(n)?.let { t ->
+                if (t.first != null) { chronoOn = true; whenMs = t.first!!; cd = t.second }
+                else if (t.third.isNotEmpty() && badge.isEmpty()) badge = t.third
+            }
+        }
 
         when {
             isCall && prefs.b(Prefs.F_CALL) -> {
@@ -221,7 +258,8 @@ class NotifListener : NotificationListenerService() {
             isCall -> return
             (chrono || stopwatchCat || clockApp && badge.isNotEmpty()) && ongoing && clockApp && prefs.b(Prefs.F_TIMER) -> {
                 IslandBus.putOngoing(
-                    base.copy(type = ItemType.TIMER, showChrono = chrono, chronoWhen = n.`when`, countDown = cd, badge = badge)
+                    base.copy(type = ItemType.TIMER, showChrono = chronoOn, chronoWhen = whenMs, countDown = cd, badge = badge,
+                        notification = n, color = n.color)
                 )
             }
             promoted && ongoing && prefs.b(Prefs.F_LIVE) -> {
@@ -231,7 +269,8 @@ class NotifListener : NotificationListenerService() {
                         badge = badge,
                         progress = if (pMax > 0) ex.getInt(Notification.EXTRA_PROGRESS, 0) else -1,
                         progressMax = pMax,
-                        color = n.color
+                        color = n.color,
+                        notification = n
                     )
                 )
             }

@@ -827,6 +827,37 @@ class IslandController(private val ctx: AccessibilityService) {
         return if (lum > 0.6) Palette.blend(c, Color.BLACK, 0.8f) else Color.WHITE
     }
 
+    private val countdownTotals = HashMap<String, Long>()
+
+    /** Cuánto falta del temporizador (1 → 0) o el avance de una actividad en vivo; -1 si no aplica. */
+    private fun ringFraction(it: IslandItem): Float {
+        if (it.showChrono && it.countDown) {
+            val remaining = it.chronoWhen - System.currentTimeMillis()
+            val total = countdownTotals.getOrPut(it.key + it.chronoWhen) { max(remaining, 1000L) }
+            return (remaining.toFloat() / total).coerceIn(0f, 1f)
+        }
+        if (it.progressMax > 0 && it.progress >= 0) return it.progress.toFloat() / it.progressMax
+        return -1f
+    }
+
+    /** La misma vista que dibuja el sistema para esta notificación (en modo oscuro, con sus botones reales). */
+    private fun systemView(n: Notification, pkg: String, parent: ViewGroup): View? {
+        val conf = Configuration(ctx.resources.configuration)
+        conf.uiMode = (conf.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+        val night = ctx.createConfigurationContext(conf)
+        @Suppress("DEPRECATION")
+        var rv = n.bigContentView ?: n.contentView
+        if (rv == null) {
+            rv = try {
+                val pc = ctx.createPackageContext(pkg, android.content.Context.CONTEXT_RESTRICTED).createConfigurationContext(conf)
+                val b = Notification.Builder.recoverBuilder(pc, n)
+                b.createBigContentView() ?: b.createContentView()
+            } catch (_: Exception) { null }
+        }
+        if (rv == null) return null
+        return try { rv.apply(night, parent) } catch (_: Exception) { null }
+    }
+
     private fun luminance(c: Int): Double =
         (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255
 
@@ -835,7 +866,10 @@ class IslandController(private val ctx: AccessibilityService) {
         it.showChrono -> chrono(it, sp, color)
         it.badge.isNotEmpty() -> tv(it.badge.take(9), sp, color, bold = true)
         it.progressMax > 0 && it.progress >= 0 -> tv("${it.progress * 100 / it.progressMax}%", sp, color, bold = true)
-        else -> WaveView(ctx).apply { this.color = color; playing = true; layoutParams = LinearLayout.LayoutParams(dp(20), dp(14)) }
+        else -> View(ctx).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
+            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(4) }
+        }
     }
 
     private fun fmt(ms: Long): String {
@@ -889,17 +923,21 @@ class IslandController(private val ctx: AccessibilityService) {
                     }
                 }
             }
-            ItemType.TIMER -> {
+            ItemType.TIMER, ItemType.LIVE -> {
                 val it = s.item!!
-                r.addView(img(it.icon, inner))
+                val col = if (s.type == ItemType.TIMER) ORANGE else accent
+                val ri = ProgressRingIcon(ctx).apply {
+                    color = col
+                    icon.setImageDrawable(if (s.type == ItemType.LIVE) (it.largeIcon ?: it.icon) else it.icon)
+                }
+                r.addView(ri, LinearLayout.LayoutParams(inner + dp(2), inner + dp(2)))
                 r.addView(spacer())
-                r.addView(liveValue(it, ORANGE, 13f))
-            }
-            ItemType.LIVE -> {
-                val it = s.item!!
-                r.addView(img(it.largeIcon ?: it.icon, inner))
-                r.addView(spacer())
-                r.addView(liveValue(it, accent, 13f))
+                r.addView(liveValue(it, col, 13f))
+                upd = {
+                    val cur = IslandBus.ongoing[s.key] ?: it
+                    ri.fraction = ringFraction(cur)
+                }
+                upd()
             }
             ItemType.PROGRESS -> {
                 r.addView(img(s.item!!.icon, inner))
@@ -1101,8 +1139,32 @@ class IslandController(private val ctx: AccessibilityService) {
         } catch (_: Exception) { }
     }
 
+    private fun buildSystemCard(s: Show, w: Int): Pair<View, (() -> Unit)?>? {
+        val it = s.item ?: return null
+        val n = it.notification ?: return null
+        val box = FrameLayout(ctx)
+        box.setPadding(dp(4), cameraGap(), dp(4), dp(10))
+        val v = systemView(n, it.pkg, box) ?: return null
+        box.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        var last: Notification? = n
+        val upd: () -> Unit = {
+            val cur = IslandBus.ongoing[s.key]?.notification
+            if (cur != null && cur !== last) {
+                last = cur
+                systemView(cur, it.pkg, box)?.let { nv ->
+                    box.removeAllViews()
+                    box.addView(nv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                }
+            }
+        }
+        return Pair(box, upd)
+    }
+
     private fun buildExpanded(s: Show, w: Int): Pair<View, (() -> Unit)?> {
         if (s.type == ItemType.MEDIA) return buildMediaPlayer(s, w)
+        if ((s.type == ItemType.TIMER || s.type == ItemType.LIVE) && prefs.b(Prefs.F_SYSVIEW)) {
+            buildSystemCard(s, w)?.let { return it }
+        }
         val c = col()
         c.setPadding(dp(18), cameraGap() + dp(4), dp(18), dp(16))
         var upd: (() -> Unit)? = null

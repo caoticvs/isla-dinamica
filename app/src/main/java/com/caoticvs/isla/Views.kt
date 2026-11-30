@@ -351,3 +351,32 @@ fun Bitmap.pastel(): Int? {
     hsv[1] = 0.32f; hsv[2] = 0.97f
     return Color.HSVToColor(hsv)
 }
+
+/** Ícono rodeado por un anillo de progreso (estilo HyperOS): se vacía mientras corre el temporizador. */
+class ProgressRingIcon(context: Context) : android.widget.FrameLayout(context) {
+    val icon = android.widget.ImageView(context).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }
+    var fraction = -1f          // -1 = sin anillo de progreso
+        set(v) { field = v; invalidate() }
+    var color: Int = Color.WHITE
+        set(v) { field = v; arc.color = v; track.color = v; track.alpha = 60; invalidate() }
+    private val d = context.resources.displayMetrics.density
+    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.4f * d; strokeCap = Paint.Cap.ROUND }
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.4f * d; alpha = 60 }
+    private val r = RectF()
+
+    init {
+        setWillNotDraw(false)
+        val pad = (4.5f * d).toInt()
+        addView(icon, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { setMargins(pad, pad, pad, pad) })
+        icon.roundCorners(999f)
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        if (fraction < 0f) return
+        val s = arc.strokeWidth / 2f + 0.5f
+        r.set(s, s, width - s, height - s)
+        canvas.drawArc(r, 0f, 360f, false, track)
+        canvas.drawArc(r, -90f, 360f * fraction.coerceIn(0f, 1f), false, arc)
+    }
+}

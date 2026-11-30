@@ -304,6 +304,7 @@ class MainActivity : Activity() {
         toggle(f, "Llamadas", Prefs.F_CALL, desc = "Contestar, colgar y duración de la llamada")
         toggle(f, "Temporizadores y cronómetros", Prefs.F_TIMER, desc = "Del reloj, grabadoras, navegación…")
         toggle(f, "Actividades en vivo", Prefs.F_LIVE, desc = "Uber, Google Maps, entregas y demás apps con \"Actualizaciones en vivo\"")
+        toggle(f, "Usar la vista del sistema al expandir", Prefs.F_SYSVIEW, desc = "Cronómetro, temporizador y actividades en vivo se ven igual que en el panel de notificaciones, con sus botones")
         f.addView(button("Quitar el chip junto al reloj", false) { chipHelp() }.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(6); bottomMargin = dp(4)
