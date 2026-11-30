@@ -468,14 +468,23 @@ class TimerRingView(context: Context) : View(context) {
     }
 
     fun timer(color: Int, endWallMs: Long, totalMs: Long) {
+        provider = null
         setColor(color); countdown = true; endMs = endWallMs; this.totalMs = max(totalMs, 1L); start()
     }
 
     fun stopwatch(color: Int, startWallMs: Long) {
+        provider = null
         setColor(color); countdown = false; startMs = startWallMs; start()
     }
 
-    fun stop() { active = false; visibility = GONE }
+    private var provider: (() -> Float)? = null
+
+    /** Se va llenando según el avance que entrega [f] (0 a 1), leído en cada cuadro. */
+    fun progress(color: Int, f: () -> Float) {
+        setColor(color); countdown = false; provider = f; start()
+    }
+
+    fun stop() { active = false; provider = null; visibility = GONE }
 
     private fun setColor(c: Int) { track.color = c; line.color = c; glow.color = c }
     private fun start() { if (!active) { active = true; visibility = VISIBLE }; invalidate() }
@@ -488,7 +497,18 @@ class TimerRingView(context: Context) : View(context) {
         line.strokeWidth = sw; glow.strokeWidth = sw * 2.2f; track.strokeWidth = sw
         val now = System.currentTimeMillis()
         seg.reset()
-        if (countdown) {
+        val prov = provider
+        if (prov != null) {
+            val f = prov().coerceIn(0f, 1f)
+            track.alpha = 45
+            canvas.drawPath(shape, track)
+            if (f > 0f) {
+                pm.getSegment(0f, len * f, seg, true)
+                glow.alpha = 120; line.alpha = 255
+                canvas.drawPath(seg, glow)
+                canvas.drawPath(seg, line)
+            }
+        } else if (countdown) {
             val f = ((endMs - now).toFloat() / totalMs).coerceIn(0f, 1f)
             track.alpha = 45
             canvas.drawPath(shape, track)

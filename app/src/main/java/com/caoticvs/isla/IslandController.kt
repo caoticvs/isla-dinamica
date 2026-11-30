@@ -112,7 +112,17 @@ class IslandController(private val ctx: AccessibilityService) {
     private val wideW get() = min(screenW - dp(20), dp(430))
     private val idleW get() = dp(prefs.widthDp)
     private val idleH get() = dp(prefs.heightDp)
-    private val compactW get() = min(dp(prefs.widthDp + prefs.compactExtraDp), wideW)
+    /** Ancho compacto: nunca menos que la cámara + un elemento y un respiro a cada lado. */
+    private val compactW: Int
+        get() {
+            val user = dp(prefs.widthDp + prefs.compactExtraDp)
+            val holeW = cachedHoleW.takeIf { it > 0 } ?: dp(14)
+            val vpad = max(dp(5), (compactH * 0.16f).toInt())
+            val inner = compactH - vpad * 2
+            val side = max(dp(9), (compactH * 0.32f).toInt()) + inner + dp(18)
+            return min(max(user, holeW + side * 2), wideW)
+        }
+    private var cachedHoleW = 0
     private val compactH get() = max(idleH, dp(28))
 
     // ------------------------------------------------------------ anillo de la cámara
@@ -191,20 +201,44 @@ class IslandController(private val ctx: AccessibilityService) {
         haptic()
     }
 
-    /** Contorno de la cámara que se borra con el temporizador o gira con el cronómetro. */
+    /**
+     * Contorno de la cámara:
+     * temporizador = se va borrando; cronómetro = estela que gira;
+     * música/video y descargas = se va llenando con el avance.
+     */
     private fun updateTimerRing() {
         if (!::timerRing.isInitialized) return
-        val tmr = if (!prefs.b(Prefs.F_TIMER_RING) || hiddenNow()) null
-            else (shown?.item?.takeIf { it.type == ItemType.TIMER && it.showChrono }
-                ?: IslandBus.ongoing.values.firstOrNull { it.type == ItemType.TIMER && it.showChrono })
-        if (tmr == null) {
+        if (!prefs.b(Prefs.F_TIMER_RING) || hiddenNow()) {
             if (timerRingSig.isNotEmpty()) { timerRing.stop(); timerRingSig = "" }
             return
+        }
+        val tmr = shown?.item?.takeIf { it.type == ItemType.TIMER && it.showChrono }
+            ?: IslandBus.ongoing.values.firstOrNull { it.type == ItemType.TIMER && it.showChrono }
+        val media = IslandBus.media?.takeIf { prefs.b(Prefs.F_MEDIA) && it.duration > 0 &&
+                (it.playing || SystemClock.elapsedRealtime() - lastPlayingAt < 120_000) && "media:" + it.pkg !in dismissed }
+        val dl = IslandBus.ongoing.values.firstOrNull {
+            (it.type == ItemType.PROGRESS || it.type == ItemType.LIVE) && it.progressMax > 0
+        }
+        val kind: String
+        val key: String
+        when {
+            tmr != null -> { kind = "timer"; key = tmr.key + tmr.chronoWhen + tmr.countDown }
+            media != null -> { kind = "media"; key = media.pkg }
+            dl != null -> { kind = "dl"; key = dl.key }
+            else -> {
+                if (timerRingSig.isNotEmpty()) { timerRing.stop(); timerRingSig = "" }
+                return
+            }
         }
         val hole = cameraHole()
         val shape = hole?.first ?: islandRect()
         val circle = hole?.second ?: false
-        val sig = tmr.key + tmr.chronoWhen + tmr.countDown + shape.toShortString()
+        val color = when (kind) {
+            "timer" -> ORANGE
+            "media" -> media?.art?.pastel() ?: baseAccent()
+            else -> dl?.color?.takeIf { it != 0 && luminance(it) > 0.25 } ?: baseAccent()
+        }
+        val sig = kind + key + color + shape.toShortString()
         if (sig == timerRingSig) return
         timerRingSig = sig
         val m = dp(14)
@@ -214,12 +248,29 @@ class IslandController(private val ctx: AccessibilityService) {
         timerRing.thicknessDp = prefs.i(Prefs.RING_W, 3).toFloat()
         timerRing.setShape(android.graphics.RectF(m.toFloat(), m.toFloat(), m + shape.width(), m + shape.height()),
             circle, if (hole == null) (if (curR > 0f) curR else shape.height() / 2f) else shape.height() / 2f)
-        if (tmr.countDown) {
-            val remaining = tmr.chronoWhen - System.currentTimeMillis()
-            val total = countdownTotals.getOrPut(tmr.key + tmr.chronoWhen) { max(remaining, 1000L) }
-            timerRing.timer(ORANGE, tmr.chronoWhen, total)
-        } else {
-            timerRing.stopwatch(ORANGE, tmr.chronoWhen)
+        when (kind) {
+            "timer" -> {
+                if (tmr!!.countDown) {
+                    val remaining = tmr.chronoWhen - System.currentTimeMillis()
+                    val total = countdownTotals.getOrPut(tmr.key + tmr.chronoWhen) { max(remaining, 1000L) }
+                    timerRing.timer(color, tmr.chronoWhen, total)
+                } else timerRing.stopwatch(color, tmr.chronoWhen)
+            }
+            "media" -> {
+                val pkg = media!!.pkg
+                timerRing.progress(color) {
+                    val mm = IslandBus.media
+                    if (mm == null || mm.pkg != pkg || mm.duration <= 0) 0f
+                    else mm.livePosition().toFloat() / mm.duration
+                }
+            }
+            else -> {
+                val k = dl!!.key
+                timerRing.progress(color) {
+                    val cur = IslandBus.ongoing[k]
+                    if (cur == null || cur.progressMax <= 0) 0f else cur.progress.toFloat() / cur.progressMax
+                }
+            }
         }
     }
 
@@ -321,6 +372,7 @@ class IslandController(private val ctx: AccessibilityService) {
         }
         wm.addView(timerRing, timerLp)
 
+        cachedHoleW = cameraHole()?.first?.width()?.toInt() ?: 0
         applyGeometry()
         IslandBus.listen(busListener)
         prefs.sp.registerOnSharedPreferenceChangeListener(prefListener)
@@ -341,6 +393,7 @@ class IslandController(private val ctx: AccessibilityService) {
 
     fun onConfigChanged(c: Configuration) {
         landscape = c.orientation == Configuration.ORIENTATION_LANDSCAPE
+        cachedHoleW = cameraHole()?.first?.width()?.toInt() ?: 0
         applyGeometry()
         render(force = true)
     }
