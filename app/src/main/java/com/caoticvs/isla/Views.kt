@@ -431,7 +431,7 @@ class TimerRingView(context: Context) : View(context) {
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
-        maskFilter = android.graphics.BlurMaskFilter(5f * d, android.graphics.BlurMaskFilter.Blur.NORMAL)
+        maskFilter = android.graphics.BlurMaskFilter(3f * d, android.graphics.BlurMaskFilter.Blur.NORMAL)
     }
     private val shape = android.graphics.Path()
     private val seg = android.graphics.Path()
@@ -494,7 +494,7 @@ class TimerRingView(context: Context) : View(context) {
         val len = pm.length
         if (len <= 0f) return
         val sw = thicknessDp * d
-        line.strokeWidth = sw; glow.strokeWidth = sw * 2.2f; track.strokeWidth = sw
+        line.strokeWidth = sw; glow.strokeWidth = sw * 1.6f; track.strokeWidth = sw
         val now = System.currentTimeMillis()
         seg.reset()
         val prov = provider
@@ -504,7 +504,7 @@ class TimerRingView(context: Context) : View(context) {
             canvas.drawPath(shape, track)
             if (f > 0f) {
                 pm.getSegment(0f, len * f, seg, true)
-                glow.alpha = 120; line.alpha = 255
+                glow.alpha = 60; line.alpha = 235
                 canvas.drawPath(seg, glow)
                 canvas.drawPath(seg, line)
             }
@@ -515,7 +515,7 @@ class TimerRingView(context: Context) : View(context) {
             if (f > 0f) {
                 // Lo que queda se recorta desde el inicio, como una cuenta regresiva
                 pm.getSegment(len * (1f - f), len, seg, true)
-                glow.alpha = 150; line.alpha = 255
+                glow.alpha = 70; line.alpha = 235
                 canvas.drawPath(seg, glow)
                 canvas.drawPath(seg, line)
             }
@@ -535,7 +535,7 @@ class TimerRingView(context: Context) : View(context) {
                 line.alpha = (255 * (1f - i / 6f)).toInt()
                 canvas.drawPath(seg, line)
             }
-            glow.alpha = 170
+            glow.alpha = 90
             seg.reset(); pm.getSegment((head - len * 0.03f).coerceAtLeast(0f), head, seg, true)
             canvas.drawPath(seg, glow)
         }

@@ -247,6 +247,11 @@ class NotifListener : NotificationListenerService() {
             }
         }
 
+        // Si dejó de estar en curso o la descarga llegó al 100 %, sale de la isla
+        val finished = pMax > 0 && !pIndeterminate && ex.getInt(Notification.EXTRA_PROGRESS, 0) >= pMax
+        if ((!ongoing || finished) && IslandBus.ongoing.containsKey(sbn.key)) IslandBus.removeOngoing(sbn.key)
+        if (finished && !isCall && !chrono) return
+
         when {
             isCall && prefs.b(Prefs.F_CALL) -> {
                 val incoming = !chrono

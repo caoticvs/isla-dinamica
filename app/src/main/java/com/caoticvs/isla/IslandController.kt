@@ -126,7 +126,7 @@ class IslandController(private val ctx: AccessibilityService) {
             val holeW = cameraHole()?.first?.width()?.toInt() ?: dp(22)
             val vpad = max(dp(5), (compactH * 0.16f).toInt())
             val inner = compactH - vpad * 2
-            val side = max(dp(9), (compactH * 0.32f).toInt()) + inner + dp(10)
+            val side = max(dp(9), (compactH * 0.32f).toInt()) + max(inner, dp(40)) + dp(10)
             return min(max(user, holeW + side * 2), wideW)
         }
     private val compactH get() = max(idleH, dp(28))
@@ -1159,6 +1159,7 @@ class IslandController(private val ctx: AccessibilityService) {
 
     /** Cuánto falta del temporizador (1 → 0) o el avance de una actividad en vivo; -1 si no aplica. */
     private fun ringFraction(it: IslandItem): Float {
+        if (prefs.b(Prefs.F_TIMER_RING)) return -1f   // el progreso ya se ve en el contorno de la cámara
         if (it.showChrono && it.countDown) {
             val remaining = it.chronoWhen - System.currentTimeMillis()
             val total = countdownTotals.getOrPut(it.key + it.chronoWhen) { max(remaining, 1000L) }
