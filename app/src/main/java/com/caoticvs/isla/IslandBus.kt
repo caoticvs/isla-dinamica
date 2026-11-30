@@ -8,7 +8,7 @@ import android.media.session.MediaController
 import android.os.Handler
 import android.os.Looper
 
-enum class ItemType { CALL, TIMER, MEDIA, CHARGING, LOWBAT, NOTIFICATION, PROGRESS }
+enum class ItemType { CALL, LIVE, TIMER, MEDIA, CHARGING, LOWBAT, NOTIFICATION, PROGRESS }
 
 /** Una "actividad" que la isla puede mostrar. */
 data class IslandItem(
@@ -30,6 +30,10 @@ data class IslandItem(
     val progressMax: Int = 0,
     val incoming: Boolean = false,
     val level: Int = 0,
+    /** Texto corto de las actualizaciones en vivo ("5 min", "Llegando"). */
+    val badge: String = "",
+    /** Color que la app pidió para la notificación (0 = ninguno). */
+    val color: Int = 0,
     val time: Long = System.currentTimeMillis()
 )
 

@@ -296,6 +296,7 @@ class IslandController(private val ctx: AccessibilityService) {
     private fun candidates(): List<Show> {
         val out = ArrayList<Show>()
         IslandBus.ongoing.values.filter { it.type == ItemType.CALL }.forEach { out.add(Show(it.key, it.type, it, null)) }
+        IslandBus.ongoing.values.filter { it.type == ItemType.LIVE }.forEach { out.add(Show(it.key, it.type, it, null)) }
         IslandBus.ongoing.values.filter { it.type == ItemType.TIMER }.forEach { out.add(Show(it.key, it.type, it, null)) }
         val m = IslandBus.media
         if (m != null && prefs.b(Prefs.F_MEDIA)) {
@@ -367,6 +368,7 @@ class IslandController(private val ctx: AccessibilityService) {
             if (still != null) {
                 shown = still
                 updater?.invoke()
+                refreshDots(true)
                 setBubble(null)
                 return
             }
@@ -395,7 +397,7 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private fun Show.signature(): String = when {
         media != null -> media.pkg + media.title + media.artist + (media.art?.generationId ?: 0)
-        item != null -> item.type.name + item.title + item.incoming + item.showChrono + item.chronoWhen
+        item != null -> item.type.name + item.title + item.incoming + item.showChrono + item.chronoWhen + item.badge + (if (item.progressMax > 0) item.progress * 20 / item.progressMax else -1)
         else -> key
     }
 
@@ -419,7 +421,7 @@ class IslandController(private val ctx: AccessibilityService) {
 
     // ------------------------------------------------------------ cambio de estado y animación
 
-    private fun switchTo(newMode: Mode, s: Show?) {
+    private fun switchTo(newMode: Mode, s: Show?, slideDir: Int = 0) {
         val wide = newMode == Mode.PEEK || newMode == Mode.EXPANDED
         val w: Int
         val hh: Int
@@ -446,7 +448,7 @@ class IslandController(private val ctx: AccessibilityService) {
                     View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
                 )
-                hh = view.measuredHeight
+                hh = view.measuredHeight + (if (pages().size > 1) dp(18) else 0)
             }
         }
         mode = newMode
@@ -454,14 +456,25 @@ class IslandController(private val ctx: AccessibilityService) {
 
         // Contenido nuevo
         content?.let { old ->
-            old.animate().alpha(0f).setDuration(90).withEndAction { root.removeView(old) }.start()
+            if (slideDir != 0) {
+                old.animate().translationX(-slideDir * w * 0.6f).alpha(0f).setDuration(220)
+                    .withEndAction { root.removeView(old) }.start()
+            } else old.animate().alpha(0f).setDuration(90).withEndAction { root.removeView(old) }.start()
         }
         content = view
         if (view != null) {
-            view.alpha = 0f
             root.addView(view, FrameLayout.LayoutParams(w, hh, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-            view.animate().alpha(1f).setStartDelay((prefs.animMs * 0.35f).toLong()).setDuration(160).start()
+            if (slideDir != 0) {
+                view.alpha = 0f
+                view.translationX = slideDir * w * 0.6f
+                view.animate().translationX(0f).alpha(1f).setDuration(260)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+            } else {
+                view.alpha = 0f
+                view.animate().alpha(1f).setStartDelay((prefs.animMs * 0.35f).toLong()).setDuration(160).start()
+            }
         }
+        refreshDots(newMode == Mode.EXPANDED)
 
         // Toques: la isla en reposo deja pasar los toques
         var flags = baseFlags()
@@ -495,6 +508,68 @@ class IslandController(private val ctx: AccessibilityService) {
             }
             start()
         }
+    }
+
+    // ------------------------------------------------------------ carrusel de actividades
+
+    private var dotsView: LinearLayout? = null
+    private var dotsSig = ""
+
+    /** Actividades entre las que se puede deslizar (música, cronómetro, Uber, llamada…). */
+    private fun pages(): List<Show> {
+        val list = candidates()
+        val k = shownKey
+        // Si se está viendo un aviso de paso, no forma parte del carrusel
+        return if (k != null && list.none { it.key == k }) emptyList() else list
+    }
+
+    private fun refreshDots(show: Boolean) {
+        val p = if (show) pages() else emptyList()
+        val sig = if (p.size > 1) p.joinToString { it.key } + "|" + shownKey else ""
+        if (sig == dotsSig) return
+        dotsSig = sig
+        dotsView?.let { root.removeView(it) }
+        dotsView = null
+        if (p.size <= 1) return
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        p.forEach { pg ->
+            val active = pg.key == shownKey
+            val dot = View(ctx).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dpf(4f)
+                    setColor(if (active) pal.islandText else Palette.blend(Color.BLACK, pal.islandText, 0.35f))
+                }
+                setOnClickListener {
+                    val from = p.indexOfFirst { it.key == shownKey }
+                    val to = p.indexOf(pg)
+                    if (to != from) goToPage(pg, if (to > from) 1 else -1)
+                }
+            }
+            box.addView(dot, LinearLayout.LayoutParams(if (active) dp(18) else dp(7), dp(7)).apply {
+                leftMargin = dp(3); rightMargin = dp(3)
+            })
+        }
+        root.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(24),
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(2) })
+        dotsView = box
+    }
+
+    private fun changePage(dir: Int) {
+        val p = pages()
+        if (p.size < 2) return
+        val i = p.indexOfFirst { it.key == shownKey }.coerceAtLeast(0)
+        val j = (i + dir + p.size) % p.size
+        goToPage(p[j], dir)
+    }
+
+    private fun goToPage(pg: Show, dir: Int) {
+        lastTouch = SystemClock.elapsedRealtime()
+        haptic()
+        pinnedKey = pg.key       // al cerrar, la isla compacta muestra esta actividad
+        shown = pg
+        shownKey = pg.key
+        dotsSig = ""
+        switchTo(Mode.EXPANDED, pg, dir)
     }
 
     private fun expand() {
@@ -605,6 +680,9 @@ class IslandController(private val ctx: AccessibilityService) {
                     }
                     if (vy > 600 && (mode == Mode.COMPACT || mode == Mode.PEEK)) { expand(); return true }
                     if (vy > 300 && mode == Mode.IDLE) { openShade(); return true }
+                } else if (mode == Mode.EXPANDED && abs(vx) > 500 && pages().size > 1) {
+                    changePage(if (vx < 0) 1 else -1)
+                    return true
                 } else if (mode == Mode.COMPACT && shown?.media != null && abs(vx) > 600) {
                     val tc = shown!!.media!!.controller.transportControls
                     if (vx < 0) tc.skipToNext() else tc.skipToPrevious()
@@ -749,6 +827,17 @@ class IslandController(private val ctx: AccessibilityService) {
         return if (lum > 0.6) Palette.blend(c, Color.BLACK, 0.8f) else Color.WHITE
     }
 
+    private fun luminance(c: Int): Double =
+        (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255
+
+    /** Dato corto a la derecha de la isla: cronómetro, texto en vivo o porcentaje. */
+    private fun liveValue(it: IslandItem, color: Int, sp: Float): View = when {
+        it.showChrono -> chrono(it, sp, color)
+        it.badge.isNotEmpty() -> tv(it.badge.take(9), sp, color, bold = true)
+        it.progressMax > 0 && it.progress >= 0 -> tv("${it.progress * 100 / it.progressMax}%", sp, color, bold = true)
+        else -> WaveView(ctx).apply { this.color = color; playing = true; layoutParams = LinearLayout.LayoutParams(dp(20), dp(14)) }
+    }
+
     private fun fmt(ms: Long): String {
         val s = (ms / 1000).coerceAtLeast(0)
         return "%d:%02d".format(s / 60, s % 60)
@@ -757,6 +846,7 @@ class IslandController(private val ctx: AccessibilityService) {
     private fun accentFor(s: Show): Int = when (s.type) {
         ItemType.CALL -> GREEN
         ItemType.TIMER -> ORANGE
+        ItemType.LIVE -> s.item?.color?.takeIf { it != 0 && Color.alpha(it) > 0 && luminance(it) > 0.25 } ?: baseAccent()
         ItemType.CHARGING -> GREEN
         ItemType.LOWBAT -> RED
         ItemType.MEDIA -> if (prefs.b(Prefs.F_ART_COLOR, false) && s.media?.art != null) s.media.art.vividColor() else baseAccent()
@@ -803,7 +893,13 @@ class IslandController(private val ctx: AccessibilityService) {
                 val it = s.item!!
                 r.addView(img(it.icon, inner))
                 r.addView(spacer())
-                r.addView(chrono(it, 13f, ORANGE))
+                r.addView(liveValue(it, ORANGE, 13f))
+            }
+            ItemType.LIVE -> {
+                val it = s.item!!
+                r.addView(img(it.largeIcon ?: it.icon, inner))
+                r.addView(spacer())
+                r.addView(liveValue(it, accent, 13f))
             }
             ItemType.PROGRESS -> {
                 r.addView(img(s.item!!.icon, inner))
@@ -1204,8 +1300,42 @@ class IslandController(private val ctx: AccessibilityService) {
                 head.addView(img(it.icon, dp(18), dpf(5f)))
                 head.addView(tv(it.appName, 12.5f, grey).apply { setPadding(dp(8), 0, 0, 0) })
                 c.addView(head)
-                c.addView(chrono(it, 44f, ORANGE).apply { setPadding(0, dp(8), 0, 0) })
+                c.addView(liveValue(it, ORANGE, 44f).apply { setPadding(0, dp(8), 0, 0) })
                 if (it.title.isNotEmpty()) c.addView(tv(it.title, 14f, grey))
+                actionsRow(it, false)
+            }
+
+            ItemType.LIVE -> {
+                val it = s.item!!
+                val head = row()
+                head.addView(img(it.icon, dp(18), dpf(5f)))
+                head.addView(tv(it.appName, 12.5f, grey).apply { setPadding(dp(8), 0, 0, 0) })
+                head.addView(spacer())
+                head.addView(liveValue(it, accent, 15f))
+                c.addView(head)
+                val body = row()
+                body.setPadding(0, dp(10), 0, 0)
+                val txt = col()
+                txt.addView(tv(it.title, 17f, pal.islandText, bold = true, lines = 2))
+                if (it.text.isNotEmpty()) txt.addView(tv(it.text, 14f, grey, lines = 3).apply { setPadding(0, dp(4), 0, 0) })
+                body.addView(weighted(txt))
+                if (it.largeIcon != null) body.addView(img(it.largeIcon, dp(56), dpf(14f)).apply {
+                    (layoutParams as LinearLayout.LayoutParams).leftMargin = dp(12)
+                })
+                c.addView(body)
+                if (it.progressMax > 0) {
+                    val pb = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+                        progressTintList = android.content.res.ColorStateList.valueOf(accent)
+                        progressBackgroundTintList = android.content.res.ColorStateList.valueOf(pal.islandTonal)
+                        max = 1000
+                    }
+                    c.addView(pb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(16)).apply { topMargin = dp(12) })
+                    upd = {
+                        val cur = IslandBus.ongoing[s.key] ?: it
+                        if (cur.progressMax > 0) pb.progress = (cur.progress.coerceAtLeast(0) * 1000L / cur.progressMax).toInt()
+                    }
+                    upd()
+                }
                 actionsRow(it, false)
             }
 

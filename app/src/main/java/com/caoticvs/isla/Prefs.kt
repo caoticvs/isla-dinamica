@@ -23,6 +23,7 @@ class Prefs(context: Context) {
         const val F_ART_COLOR = "f_art_color"
         const val F_MY = "f_my"
         const val F_RING = "f_ring"
+        const val F_LIVE = "f_live"
         const val F_RING_AUTO = "f_ring_auto"
         const val F_TAP_SHADE = "f_tap_shade"
         const val RING_W = "ring_w"

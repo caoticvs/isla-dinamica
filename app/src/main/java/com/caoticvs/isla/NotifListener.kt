@@ -29,6 +29,7 @@ class NotifListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        instance = this
         prefs = Prefs(this)
         IslandBus.listenerConnected = true
         try {
@@ -45,6 +46,7 @@ class NotifListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         IslandBus.listenerConnected = false
+        instance = null
         try { msm?.removeOnActiveSessionsChangedListener(sessionsListener) } catch (_: Exception) { }
         callbacks.forEach { (c, cb) -> c.unregisterCallback(cb) }
         callbacks.clear()
@@ -116,6 +118,37 @@ class NotifListener : NotificationListenerService() {
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
     } catch (_: PackageManager.NameNotFoundException) { pkg }
 
+    companion object {
+        var instance: NotifListener? = null
+
+        /** Resumen técnico de las notificaciones en curso, para diagnosticar apps que no se ven bien. */
+        fun dump(): String {
+            val l = instance ?: return "El acceso a notificaciones no está activo."
+            val sb = StringBuilder()
+            val list = try { l.activeNotifications } catch (_: Exception) { null } ?: return "Sin datos."
+            list.filter { it.notification.flags and Notification.FLAG_ONGOING_EVENT != 0 }.forEach { sbn ->
+                val n = sbn.notification
+                sb.append("■ ").append(sbn.packageName).append("\n")
+                sb.append("  category=").append(n.category).append("  channel=").append(n.channelId)
+                    .append("  flags=0x").append(Integer.toHexString(n.flags)).append("\n")
+                for (k in n.extras.keySet().sorted()) {
+                    if (k.contains("icon", true) || k.contains("picture", true) || k.contains("bitmap", true)) continue
+                    @Suppress("DEPRECATION")
+                    val v = n.extras.get(k)
+                    var vs = when (v) {
+                        is Array<*> -> v.joinToString(", ", "[", "]")
+                        is IntArray -> v.joinToString(", ", "[", "]")
+                        else -> v.toString()
+                    }
+                    if (vs.length > 80) vs = vs.take(80) + "…"
+                    sb.append("  ").append(k).append(" = ").append(vs).append("\n")
+                }
+                sb.append("  when=").append(n.`when`).append("\n\n")
+            }
+            return if (sb.isEmpty()) "No hay notificaciones en curso ahora mismo." else sb.toString()
+        }
+    }
+
     private fun n0(sbn: StatusBarNotification): String = sbn.notification.channelId ?: ""
 
     private fun handle(sbn: StatusBarNotification, initial: Boolean) {
@@ -162,6 +195,19 @@ class NotifListener : NotificationListenerService() {
             replyAction = if (prefs.b(Prefs.F_REPLY)) reply else null
         )
 
+        // Actualizaciones en vivo de Android 16+ (Uber, Maps, entregas, reloj…)
+        val promoted = ex.getBoolean("android.requestPromotedOngoing") ||
+                template.contains("ProgressStyle") || ex.containsKey("android.shortCriticalText")
+        val clockApp = pkg.contains("deskclock") || pkg.contains(".clock")
+        val stopwatchCat = n.category == "stopwatch" || n.category == "progress" && clockApp
+        var badge = (ex.getCharSequence("android.shortCriticalText") ?: "").toString()
+        if (badge.isEmpty() && clockApp && !chrono) {
+            // El reloj a veces pone el tiempo restante como texto
+            val m = Regex("""\d{1,2}(:\d{2}){1,2}""").find(title + " " + text)
+            if (m != null) badge = m.value
+        }
+        val cd = Build.VERSION.SDK_INT >= 24 && ex.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)
+
         when {
             isCall && prefs.b(Prefs.F_CALL) -> {
                 val incoming = !chrono
@@ -173,6 +219,22 @@ class NotifListener : NotificationListenerService() {
                 )
             }
             isCall -> return
+            (chrono || stopwatchCat || clockApp && badge.isNotEmpty()) && ongoing && clockApp && prefs.b(Prefs.F_TIMER) -> {
+                IslandBus.putOngoing(
+                    base.copy(type = ItemType.TIMER, showChrono = chrono, chronoWhen = n.`when`, countDown = cd, badge = badge)
+                )
+            }
+            promoted && ongoing && prefs.b(Prefs.F_LIVE) -> {
+                IslandBus.putOngoing(
+                    base.copy(
+                        type = ItemType.LIVE, showChrono = chrono, chronoWhen = n.`when`, countDown = cd,
+                        badge = badge,
+                        progress = if (pMax > 0) ex.getInt(Notification.EXTRA_PROGRESS, 0) else -1,
+                        progressMax = pMax,
+                        color = n.color
+                    )
+                )
+            }
             chrono && ongoing && prefs.b(Prefs.F_TIMER) -> {
                 val cd = Build.VERSION.SDK_INT >= 24 &&
                         ex.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)

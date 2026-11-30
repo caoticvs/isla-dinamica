@@ -303,6 +303,17 @@ class MainActivity : Activity() {
         toggle(f, "Música", Prefs.F_MEDIA, desc = "Portada, ondas, controles y barra de progreso. Desliza a los lados para cambiar de canción")
         toggle(f, "Llamadas", Prefs.F_CALL, desc = "Contestar, colgar y duración de la llamada")
         toggle(f, "Temporizadores y cronómetros", Prefs.F_TIMER, desc = "Del reloj, grabadoras, navegación…")
+        toggle(f, "Actividades en vivo", Prefs.F_LIVE, desc = "Uber, Google Maps, entregas y demás apps con \"Actualizaciones en vivo\"")
+        f.addView(button("Quitar el chip junto al reloj", false) { chipHelp() }.apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6); bottomMargin = dp(4)
+            }
+        })
+        f.addView(button("Diagnóstico: ver notificaciones en curso", false) { showDump() }.apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6); bottomMargin = dp(10)
+            }
+        })
         toggle(f, "Descargas y progreso", Prefs.F_PROGRESS)
         toggle(f, "Animación de carga", Prefs.F_CHARGE)
         toggle(f, "Aviso de batería baja", Prefs.F_LOWBAT)
@@ -439,6 +450,56 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 7 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) postTest()
+    }
+
+    /** Explica y abre el ajuste del sistema para quitar el chip de "Actualizaciones en vivo" de una app. */
+    private fun chipHelp() {
+        AlertDialog.Builder(this)
+            .setTitle("Quitar el chip junto al reloj")
+            .setMessage("Ese espacio junto al reloj es el chip de \"Actualizaciones en vivo\" de Android. Ninguna app puede ocultarlo, pero puedes apagarlo app por app; la isla lo seguirá mostrando igual.\n\nElige la app (por ejemplo Reloj o Uber) y en la pantalla que se abre apaga \"Actualizaciones en vivo\".")
+            .setPositiveButton("Elegir app") { _, _ ->
+                loadApps { apps ->
+                    AlertDialog.Builder(this)
+                        .setTitle("¿De qué app?")
+                        .setItems(apps.map { it.second }.toTypedArray()) { _, w -> openLiveSettings(apps[w].first) }
+                        .setNegativeButton("Cancelar", null)
+                        .show()
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun openLiveSettings(pkg: String) {
+        val tries = listOf(
+            Intent("android.settings.MANAGE_APP_PROMOTED_NOTIFICATIONS").putExtra(Settings.EXTRA_APP_PACKAGE, pkg),
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, pkg),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
+        )
+        for (i in tries) {
+            try { startActivity(i); return } catch (_: Exception) { }
+        }
+    }
+
+    private fun showDump() {
+        val txt = NotifListener.dump()
+        val tvw = TextView(this).apply {
+            text = txt
+            setTextIsSelectable(true)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.MONOSPACE
+            setTextColor(TEXT)
+            setPadding(dp(20), dp(10), dp(20), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Notificaciones en curso")
+            .setView(ScrollView(this).apply { addView(tvw) })
+            .setPositiveButton("Copiar") { _, _ ->
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("isla", txt))
+            }
+            .setNegativeButton("Cerrar", null)
+            .show()
     }
 
     private fun pickApps() {
