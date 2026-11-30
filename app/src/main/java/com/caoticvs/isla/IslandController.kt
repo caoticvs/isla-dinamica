@@ -109,6 +109,9 @@ class IslandController(private val ctx: AccessibilityService) {
     private val compactW get() = min(dp(prefs.widthDp + prefs.compactExtraDp), wideW)
     private val compactH get() = max(idleH, dp(28))
 
+    /** Espacio arriba para que el texto no quede detrás de la cámara. */
+    private fun cameraGap(): Int = idleH + dp(4)
+
     private fun radiusFor(w: Int, hh: Int, wide: Boolean): Float {
         val maxR = min(w, hh) / 2f
         val base = if (wide) min(dpf(30f), maxR) else maxR
@@ -350,7 +353,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 val r = buildCompact(s!!, w, hh); view = r.first; upd = r.second
             }
             Mode.PEEK -> {
-                w = wideW; hh = dp(72)
+                w = wideW; hh = dp(64) + cameraGap()
                 view = buildPeek(s!!.item!!, w, hh); upd = null
             }
             Mode.EXPANDED -> {
@@ -699,11 +702,18 @@ class IslandController(private val ctx: AccessibilityService) {
                 r.addView(ic, LinearLayout.LayoutParams(inner, inner))
                 r.addView(spacer())
                 if (it.showChrono) r.addView(chrono(it, 13f, GREEN))
-                else r.addView(tv("Entrante", 13f, GREEN, bold = true).apply {
-                    animate().alpha(0.35f).setDuration(700).withEndAction {
-                        animate().alpha(1f).setDuration(700).start()
-                    }.start()
-                })
+                else {
+                    // Punto verde que late (sin texto, para no quedar detrás de la cámara)
+                    val dot = View(ctx).apply {
+                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(GREEN) }
+                    }
+                    r.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(4) })
+                    ValueAnimator.ofFloat(1f, 0.3f).apply {
+                        duration = 650; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE
+                        addUpdateListener { a -> dot.alpha = a.animatedValue as Float; if (!dot.isAttachedToWindow && a.currentPlayTime > 2000) a.cancel() }
+                        start()
+                    }
+                }
             }
             ItemType.TIMER -> {
                 val it = s.item!!
@@ -723,13 +733,13 @@ class IslandController(private val ctx: AccessibilityService) {
                 upd()
             }
             ItemType.CHARGING, ItemType.LOWBAT -> {
+                // Solo en los extremos: el centro queda libre para la cámara
                 val it = s.item!!
-                r.addView(tv(if (s.type == ItemType.CHARGING) "⚡" else "!", 15f, accent, bold = true).apply {
-                    gravity = Gravity.CENTER; minWidth = inner
-                })
-                r.addView(tv(if (s.type == ItemType.CHARGING) "Cargando" else "Batería baja", 12f, 0xFFBBBBBB.toInt()).apply {
-                    setPadding(dp(4), 0, 0, 0)
-                })
+                val bat = BatteryGlyph(ctx).apply {
+                    color = accent; charging = s.type == ItemType.CHARGING; level = 0
+                }
+                r.addView(bat, LinearLayout.LayoutParams((inner * 1.25f).toInt(), inner))
+                bat.post { bat.level = it.level }
                 r.addView(spacer())
                 r.addView(tv("${it.level}%", 13f, accent, bold = true))
             }
@@ -745,7 +755,7 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private fun buildPeek(it: IslandItem, w: Int, hh: Int): View {
         val r = row()
-        r.setPadding(dp(12), dp(10), dp(16), dp(10))
+        r.setPadding(dp(12), cameraGap(), dp(16), dp(10))
         r.addView(img(it.largeIcon ?: it.icon, dp(46)))
         val c = col()
         c.addView(tv(it.title.ifEmpty { it.appName }, 15f, pal.islandText, bold = true))
@@ -763,7 +773,7 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private fun buildExpanded(s: Show, w: Int): Pair<View, (() -> Unit)?> {
         val c = col()
-        c.setPadding(dp(18), dp(16), dp(18), dp(16))
+        c.setPadding(dp(18), cameraGap() + dp(4), dp(18), dp(16))
         var upd: (() -> Unit)? = null
         val grey = pal.islandSubtext
         val accent = accentFor(s)

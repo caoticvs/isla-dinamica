@@ -131,3 +131,44 @@ class SquigglyProgress(context: Context) : View(context) {
         return true
     }
 }
+
+/** Ícono de batería que se llena, con rayo cuando está cargando. */
+class BatteryGlyph(context: Context) : View(context) {
+    var level = 50
+        set(v) { field = v.coerceIn(0, 100); invalidate() }
+    var charging = true
+    var color: Int = Color.GREEN
+        set(v) { field = v; fill.color = v; stroke.color = v; invalidate() }
+    private val d = context.resources.displayMetrics.density
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f * d }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bolt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+    private val r = RectF()
+    private val p = android.graphics.Path()
+    private var shown = 0f
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        val bh = h * 0.56f; val bw = w * 0.82f
+        val top = (h - bh) / 2f
+        r.set(stroke.strokeWidth, top, bw, top + bh)
+        stroke.alpha = 150
+        canvas.drawRoundRect(r, 3.5f * d, 3.5f * d, stroke)
+        r.set(bw + 1.5f * d, top + bh * 0.3f, bw + 3.5f * d, top + bh * 0.7f)
+        canvas.drawRoundRect(r, d, d, fill)
+        shown += (level - shown) * 0.12f
+        val inner = 2.6f * d
+        val fw = (bw - stroke.strokeWidth - inner * 2) * shown / 100f
+        r.set(stroke.strokeWidth + inner, top + inner, stroke.strokeWidth + inner + fw, top + bh - inner)
+        canvas.drawRoundRect(r, 2f * d, 2f * d, fill)
+        if (charging) {
+            val cx = (stroke.strokeWidth + bw) / 2f; val cy = h / 2f; val s = bh * 0.42f
+            p.reset()
+            p.moveTo(cx + s * 0.15f, cy - s); p.lineTo(cx - s * 0.45f, cy + s * 0.1f); p.lineTo(cx - s * 0.02f, cy + s * 0.1f)
+            p.lineTo(cx - s * 0.15f, cy + s); p.lineTo(cx + s * 0.45f, cy - s * 0.1f); p.lineTo(cx + s * 0.02f, cy - s * 0.1f); p.close()
+            bolt.color = if (shown > 45) Color.BLACK else fill.color
+            canvas.drawPath(p, bolt)
+        }
+        if (abs(level - shown) > 0.5f) postInvalidateOnAnimation()
+    }
+}
