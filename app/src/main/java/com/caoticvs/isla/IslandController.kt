@@ -210,10 +210,13 @@ class IslandController(private val ctx: AccessibilityService) {
         haptic()
     }
 
+    private var pagesSig = ""
+
     /**
-     * Contorno de la cámara:
-     * temporizador = se va borrando; cronómetro = estela que gira;
-     * música/video y descargas = se va llenando con el avance.
+     * Contorno de la cámara, según la página que se ve en la isla:
+     * música/video y descargas = se llena con el avance; temporizador = se borra; cronómetro = estela.
+     * Con varias páginas, al cambiar de página se vuelve tramos (uno por página) por un momento;
+     * si la página no tiene progreso (un mensaje), los tramos se quedan fijos.
      */
     private fun updateTimerRing() {
         if (!::timerRing.isInitialized) return
@@ -225,27 +228,24 @@ class IslandController(private val ctx: AccessibilityService) {
             timerRing.animate().alpha(targetAlpha).setDuration(if (open) 120 else 260).start()
         }
         if (!prefs.b(Prefs.F_TIMER_RING) || hiddenNow()) {
-            if (timerRingSig.isNotEmpty()) { timerRing.stop(); timerRingSig = "" }
+            if (timerRingSig.isNotEmpty()) { timerRing.stop(); timerRingSig = ""; pagesSig = "" }
             return
         }
-        val tmr = shown?.item?.takeIf { it.type == ItemType.TIMER && it.showChrono }
-            ?: IslandBus.ongoing.values.firstOrNull { it.type == ItemType.TIMER && it.showChrono }
-        val media = IslandBus.media?.takeIf { prefs.b(Prefs.F_MEDIA) && it.duration > 0 &&
-                (it.playing || SystemClock.elapsedRealtime() - lastPlayingAt < 120_000) && "media:" + it.pkg !in dismissed }
-        val dl = IslandBus.ongoing.values.firstOrNull {
-            (it.type == ItemType.PROGRESS || it.type == ItemType.LIVE) && it.progressMax > 0
+        val cur = shown
+        val item = cur?.item?.let { IslandBus.ongoing[it.key] ?: it }
+        val media = cur?.media?.takeIf { prefs.b(Prefs.F_MEDIA) && it.duration > 0 }
+        val kind: String = when {
+            item != null && item.type == ItemType.TIMER && item.showChrono -> "timer"
+            media != null -> "media"
+            item != null && item.progressMax > 0 -> "dl"
+            cur != null -> "none"
+            prefs.calibrate -> "cal"
+            else -> ""
         }
-        val kind: String
-        val key: String
-        when {
-            tmr != null -> { kind = "timer"; key = tmr.key + tmr.chronoWhen + tmr.countDown }
-            media != null -> { kind = "media"; key = media.pkg }
-            dl != null -> { kind = "dl"; key = dl.key }
-            prefs.calibrate -> { kind = "cal"; key = "cal" + prefs.i(Prefs.CAM_ADJ, 0) }
-            else -> {
-                if (timerRingSig.isNotEmpty()) { timerRing.stop(); timerRingSig = "" }
-                return
-            }
+        val pg = if (mode == Mode.COMPACT || open) pages() else emptyList()
+        if (kind.isEmpty() || (kind == "none" && pg.size <= 1)) {
+            if (timerRingSig.isNotEmpty()) { timerRing.stop(); timerRingSig = ""; pagesSig = "" }
+            return
         }
         val hole = cameraHole()
         val shape = hole?.first ?: islandRect()
@@ -253,43 +253,63 @@ class IslandController(private val ctx: AccessibilityService) {
         val color = when (kind) {
             "timer" -> ORANGE
             "media" -> media?.art?.pastel() ?: baseAccent()
-            "cal" -> baseAccent()
-            else -> dl?.color?.takeIf { it != 0 && luminance(it) > 0.25 } ?: baseAccent()
+            "dl" -> item?.color?.takeIf { it != 0 && luminance(it) > 0.25 } ?: baseAccent()
+            "none" -> when (cur?.type) {
+                ItemType.CALL -> GREEN
+                ItemType.NOTIFICATION -> ringColorFor(cur.item?.pkg ?: "")
+                else -> baseAccent()
+            }
+            else -> baseAccent()
+        }
+        val key = when (kind) {
+            "timer" -> item!!.key + item.chronoWhen + item.countDown
+            "media" -> media!!.pkg
+            else -> cur?.key ?: "cal"
         }
         val sig = kind + key + color + shape.toShortString()
-        if (sig == timerRingSig) return
-        timerRingSig = sig
-        val m = dp(14)
-        timerLp.x = (shape.left - m).toInt(); timerLp.y = (shape.top - m).toInt()
-        timerLp.width = shape.width().toInt() + m * 2; timerLp.height = shape.height().toInt() + m * 2
-        try { wm.updateViewLayout(timerRing, timerLp) } catch (_: Exception) { }
-        timerRing.thicknessDp = prefs.i(Prefs.RING_W, 3).toFloat()
-        timerRing.setShape(android.graphics.RectF(m.toFloat(), m.toFloat(), m + shape.width(), m + shape.height()),
-            circle, if (hole == null) (if (curR > 0f) curR else shape.height() / 2f) else shape.height() / 2f)
-        when (kind) {
-            "timer" -> {
-                if (tmr!!.countDown) {
-                    val remaining = tmr.chronoWhen - System.currentTimeMillis()
-                    val total = countdownTotals.getOrPut(tmr.key + tmr.chronoWhen) { max(remaining, 1000L) }
-                    timerRing.timer(color, tmr.chronoWhen, total)
-                } else timerRing.stopwatch(color, tmr.chronoWhen)
-            }
-            "media" -> {
-                val pkg = media!!.pkg
-                timerRing.progress(color) {
-                    val mm = IslandBus.media
-                    if (mm == null || mm.pkg != pkg || mm.duration <= 0) 0f
-                    else mm.livePosition().toFloat() / mm.duration
+        if (sig != timerRingSig) {
+            timerRingSig = sig
+            val m = dp(14)
+            timerLp.x = (shape.left - m).toInt(); timerLp.y = (shape.top - m).toInt()
+            timerLp.width = shape.width().toInt() + m * 2; timerLp.height = shape.height().toInt() + m * 2
+            try { wm.updateViewLayout(timerRing, timerLp) } catch (_: Exception) { }
+            timerRing.thicknessDp = prefs.i(Prefs.RING_W, 3).toFloat()
+            timerRing.setShape(android.graphics.RectF(m.toFloat(), m.toFloat(), m + shape.width(), m + shape.height()),
+                circle, if (hole == null) (if (curR > 0f) curR else shape.height() / 2f) else shape.height() / 2f)
+            when (kind) {
+                "timer" -> {
+                    if (item!!.countDown) {
+                        val remaining = item.chronoWhen - System.currentTimeMillis()
+                        val total = countdownTotals.getOrPut(item.key + item.chronoWhen) { max(remaining, 1000L) }
+                        timerRing.timer(color, item.chronoWhen, total)
+                    } else timerRing.stopwatch(color, item.chronoWhen)
                 }
-            }
-            "cal" -> timerRing.progress(color) { 1f }
-            else -> {
-                val k = dl!!.key
-                timerRing.progress(color) {
-                    val cur = IslandBus.ongoing[k]
-                    if (cur == null || cur.progressMax <= 0) 0f else cur.progress.toFloat() / cur.progressMax
+                "media" -> {
+                    val pkg = media!!.pkg
+                    timerRing.progress(color) {
+                        val mm = IslandBus.media
+                        if (mm == null || mm.pkg != pkg || mm.duration <= 0) 0f
+                        else mm.livePosition().toFloat() / mm.duration
+                    }
                 }
+                "dl" -> {
+                    val k = item!!.key
+                    timerRing.progress(color) {
+                        val c = IslandBus.ongoing[k]
+                        if (c == null || c.progressMax <= 0) 0f else c.progress.toFloat() / c.progressMax
+                    }
+                }
+                "cal" -> timerRing.progress(color) { 1f }
+                else -> timerRing.noProgress()
             }
+        }
+        // Tramos de página
+        val active = pg.indexOfFirst { it.key == shownKey }
+        val psig = if (pg.size > 1 && active >= 0) pg.joinToString { it.key } + "#" + active + kind else ""
+        if (psig != pagesSig) {
+            pagesSig = psig
+            if (psig.isEmpty()) timerRing.clearSegments()
+            else timerRing.segments(pg.size, active, color, permanent = kind == "none")
         }
     }
 
@@ -551,7 +571,6 @@ class IslandController(private val ctx: AccessibilityService) {
         if (!force && targetMode == mode && primary?.key == shownKey && primary?.signature() == shown?.signature()) {
             shown = primary
             updater?.invoke()
-            refreshDots(mode == Mode.COMPACT)
             return
         }
         shown = primary
@@ -702,7 +721,7 @@ class IslandController(private val ctx: AccessibilityService) {
             }
         }
         dotsSig = "#reset"   // fuerza a quitar los puntos viejos aunque ya no haya carrusel
-        refreshDots(newMode == Mode.EXPANDED || newMode == Mode.COMPACT)
+        refreshDots(newMode == Mode.EXPANDED)
         updateTimerRing()
 
         // Toques: la isla en reposo deja pasar los toques
@@ -778,10 +797,10 @@ class IslandController(private val ctx: AccessibilityService) {
         return if (k != null && list.none { it.key == k }) emptyList() else list
     }
 
+    /** Puntos de página en la tarjeta abierta (en la isla compacta lo indica el contorno de la cámara). */
     private fun refreshDots(show: Boolean) {
-        val p = if (show) pages() else emptyList()
-        val small = mode == Mode.COMPACT
-        val sig = if (p.size > 1) p.joinToString { it.key } + "|" + shownKey + small else ""
+        val p = if (show && mode == Mode.EXPANDED) pages() else emptyList()
+        val sig = if (p.size > 1) p.joinToString { it.key } + "|" + shownKey else ""
         if (sig == dotsSig) return
         dotsSig = sig
         dotsView?.let { root.removeView(it) }
@@ -801,28 +820,11 @@ class IslandController(private val ctx: AccessibilityService) {
                     if (to != from) goToPage(pg, if (to > from) 1 else -1)
                 }
             }
-            if (small) {
-                dot.isClickable = false
-                box.addView(dot, LinearLayout.LayoutParams(if (active) dp(7) else dp(3), dp(3)).apply {
-                    leftMargin = dp(1); rightMargin = dp(1)
-                })
-            } else box.addView(dot, LinearLayout.LayoutParams(if (active) dp(18) else dp(7), dp(7)).apply {
+            box.addView(dot, LinearLayout.LayoutParams(if (active) dp(18) else dp(7), dp(7)).apply {
                 leftMargin = dp(3); rightMargin = dp(3)
             })
         }
-        if (small) {
-            // Puntitos debajo de la cámara, dentro de la isla compacta
-            // Puntitos bajo el elemento derecho, lejos de la cámara
-            val vpad = max(dp(5), (compactH * 0.16f).toInt())
-            val inner = compactH - vpad * 2
-            val hpad = max(dp(9), (compactH * 0.32f).toInt())
-            box.gravity = Gravity.CENTER
-            root.addView(box, FrameLayout.LayoutParams(inner + dp(6), max(dp(4), vpad - dp(1)),
-                Gravity.BOTTOM or Gravity.END).apply {
-                rightMargin = (curW - compactW) / 2 + hpad - dp(1)
-                bottomMargin = 0
-            })
-        } else root.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(24),
+        root.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(24),
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(2) })
         dotsView = box
     }
