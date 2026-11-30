@@ -57,6 +57,7 @@ class IslandController(private val ctx: AccessibilityService) {
     private val prefs = Prefs(ctx)
     private val h = Handler(Looper.getMainLooper())
 
+    private lateinit var win: FrameLayout
     private lateinit var root: FrameLayout
     private lateinit var lp: WindowManager.LayoutParams
     private val bg = GradientDrawable()
@@ -319,13 +320,20 @@ class IslandController(private val ctx: AccessibilityService) {
     // ------------------------------------------------------------ ciclo de vida
 
     fun start() {
+        // Una sola vez: pasar a la animación suave nueva (sin rebote)
+        if (!prefs.sp.contains("anim_v2")) {
+            prefs.sp.edit().remove(Prefs.BOUNCE).remove(Prefs.ANIM).putBoolean("anim_v2", true).apply()
+        }
         landscape = ctx.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         bg.setColor(prefs.color)
+        // La ventana es un lienzo transparente; la isla crece por dentro (sin tironeos al animar)
+        win = FrameLayout(ctx).apply { clipChildren = false }
         root = FrameLayout(ctx).apply {
             background = bg
             clipToOutline = true
             clipChildren = true
         }
+        win.addView(root, FrameLayout.LayoutParams(idleW, idleH, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         lp = WindowManager.LayoutParams(
             idleW, idleH,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -341,7 +349,7 @@ class IslandController(private val ctx: AccessibilityService) {
         }
         curW = idleW; curH = idleH
         setupGestures()
-        wm.addView(root, lp)
+        wm.addView(win, lp)
 
         bubble = FrameLayout(ctx).apply {
             background = bubbleBg
@@ -403,7 +411,7 @@ class IslandController(private val ctx: AccessibilityService) {
         IslandBus.unlisten(busListener)
         prefs.sp.unregisterOnSharedPreferenceChangeListener(prefListener)
         anim?.cancel()
-        try { wm.removeView(root) } catch (_: Exception) { }
+        try { wm.removeView(win) } catch (_: Exception) { }
         try { wm.removeView(bubble) } catch (_: Exception) { }
         try { wm.removeView(ringView) } catch (_: Exception) { }
         try { wm.removeView(timerRing) } catch (_: Exception) { }
@@ -434,7 +442,7 @@ class IslandController(private val ctx: AccessibilityService) {
     }
 
     private fun safeUpdate() {
-        try { if (root.isAttachedToWindow) wm.updateViewLayout(root, lp) } catch (_: Exception) { }
+        try { if (win.isAttachedToWindow) wm.updateViewLayout(win, lp) } catch (_: Exception) { }
     }
 
     // ------------------------------------------------------------ decidir qué mostrar
@@ -616,7 +624,8 @@ class IslandController(private val ctx: AccessibilityService) {
             if (slideDir != 0) {
                 old.animate().translationX(-slideDir * w * 0.6f).alpha(0f).setDuration(220)
                     .withEndAction { root.removeView(old) }.start()
-            } else old.animate().alpha(0f).setDuration(90).withEndAction { root.removeView(old) }.start()
+            } else old.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(140)
+                .withEndAction { root.removeView(old) }.start()
         }
         content = view
         if (view != null) {
@@ -628,7 +637,11 @@ class IslandController(private val ctx: AccessibilityService) {
                     .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
             } else {
                 view.alpha = 0f
-                view.animate().alpha(1f).setStartDelay((prefs.animMs * 0.35f).toLong()).setDuration(160).start()
+                view.scaleX = 0.94f; view.scaleY = 0.94f
+                view.pivotY = 0f
+                view.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                    .setStartDelay((prefs.animMs * 0.3f).toLong()).setDuration(240)
+                    .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).start()
             }
         }
         dotsSig = ""
@@ -648,23 +661,49 @@ class IslandController(private val ctx: AccessibilityService) {
         animateTo(w, hh, radiusFor(w, hh, wide))
     }
 
-    private fun animateTo(w: Int, hh: Int, r: Float) {
+    private fun even(v: Int) = max(2, v - (v and 1))
+
+    private fun setIslandSize(w: Int, h: Int) {
+        val p = root.layoutParams as FrameLayout.LayoutParams
+        p.width = w; p.height = h
+        root.layoutParams = p
+    }
+
+    private fun animateTo(w0: Int, hh: Int, r: Float) {
         anim?.cancel()
+        val w = even(w0)
         val sw = curW; val sh = curH; val sr = curR
-        val tension = prefs.bounce / 20f
+        val bounce = prefs.bounce
+        // 1) La ventana se abre una sola vez al tamaño mayor (con margen para el rebote)
+        val margin = if (bounce > 0) dp(10) else 0
+        lp.width = even(max(sw, w) + margin * 2)
+        lp.height = max(sh, hh) + margin
+        safeUpdate()
+        // 2) La isla crece/encoge por dentro, cuadro a cuadro, sin mover la ventana
         anim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = prefs.animMs.toLong()
-            interpolator = OvershootInterpolator(tension)
+            interpolator = if (bounce <= 0) android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+                else OvershootInterpolator(bounce / 40f)
             addUpdateListener { a ->
                 val f = a.animatedValue as Float
-                curW = max(1, (sw + (w - sw) * f).toInt())
-                curH = max(1, (sh + (hh - sh) * f).toInt())
+                curW = even((sw + (w - sw) * f).toInt())
+                curH = max(2, (sh + (hh - sh) * f).toInt())
                 curR = max(0f, sr + (r - sr) * f)
-                lp.width = curW
-                lp.height = curH
                 bg.cornerRadius = curR
-                safeUpdate()
+                setIslandSize(curW, curH)
             }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                var cancelled = false
+                override fun onAnimationCancel(animation: android.animation.Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (cancelled) return
+                    // 3) Al final la ventana se ajusta a la isla (deja pasar los toques de alrededor)
+                    curW = w; curH = hh; curR = r
+                    setIslandSize(w, hh)
+                    lp.width = w; lp.height = hh
+                    safeUpdate()
+                }
+            })
             start()
         }
     }
@@ -878,6 +917,9 @@ class IslandController(private val ctx: AccessibilityService) {
                 return false
             }
         })
+        win.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE && mode == Mode.EXPANDED) { collapse(); true } else false
+        }
         root.setOnTouchListener { _, ev ->
             if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
                 if (mode == Mode.EXPANDED) collapse()

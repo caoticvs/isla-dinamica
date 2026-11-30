@@ -337,8 +337,8 @@ class MainActivity : Activity() {
             0xFF7CF29A.toInt(), 0xFF64D2FF.toInt(), 0xFFBF5AF2.toInt(), 0xFFFF9F0A.toInt(), 0xFFFF375F.toInt(), 0xFFFFFFFF.toInt()
         ))
         toggle(s, "Teñir con la portada del álbum", Prefs.F_ART_COLOR, def = false, desc = "En música usa el color del álbum en lugar de Material You")
-        slider(s, "Duración de la animación", Prefs.ANIM, 150, 900, 420, " ms")
-        slider(s, "Rebote", Prefs.BOUNCE, 0, 100, 40, " %")
+        slider(s, "Duración de la animación", Prefs.ANIM, 150, 900, 380, " ms")
+        slider(s, "Rebote", Prefs.BOUNCE, 0, 100, 0, " %")
         slider(s, "Tiempo de cada aviso", Prefs.NOTIF_SECS, 2, 15, 5, " s")
 
         section("6 · Comportamiento")
