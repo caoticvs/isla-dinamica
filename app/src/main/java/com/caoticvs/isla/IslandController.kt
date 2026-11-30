@@ -89,6 +89,9 @@ class IslandController(private val ctx: AccessibilityService) {
     private val busListener: () -> Unit = { render() }
     private lateinit var ringView: RingView
     private lateinit var ringLp: WindowManager.LayoutParams
+    private lateinit var timerRing: TimerRingView
+    private lateinit var timerLp: WindowManager.LayoutParams
+    private var timerRingSig = ""
     private val iconColors = HashMap<String, Int>()
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         applyGeometry(); render(force = true)
@@ -188,6 +191,38 @@ class IslandController(private val ctx: AccessibilityService) {
         haptic()
     }
 
+    /** Contorno de la cámara que se borra con el temporizador o gira con el cronómetro. */
+    private fun updateTimerRing() {
+        if (!::timerRing.isInitialized) return
+        val tmr = if (!prefs.b(Prefs.F_TIMER_RING) || hiddenNow()) null
+            else (shown?.item?.takeIf { it.type == ItemType.TIMER && it.showChrono }
+                ?: IslandBus.ongoing.values.firstOrNull { it.type == ItemType.TIMER && it.showChrono })
+        if (tmr == null) {
+            if (timerRingSig.isNotEmpty()) { timerRing.stop(); timerRingSig = "" }
+            return
+        }
+        val hole = cameraHole()
+        val shape = hole?.first ?: islandRect()
+        val circle = hole?.second ?: false
+        val sig = tmr.key + tmr.chronoWhen + tmr.countDown + shape.toShortString()
+        if (sig == timerRingSig) return
+        timerRingSig = sig
+        val m = dp(14)
+        timerLp.x = (shape.left - m).toInt(); timerLp.y = (shape.top - m).toInt()
+        timerLp.width = shape.width().toInt() + m * 2; timerLp.height = shape.height().toInt() + m * 2
+        try { wm.updateViewLayout(timerRing, timerLp) } catch (_: Exception) { }
+        timerRing.thicknessDp = prefs.i(Prefs.RING_W, 3).toFloat()
+        timerRing.setShape(android.graphics.RectF(m.toFloat(), m.toFloat(), m + shape.width(), m + shape.height()),
+            circle, if (hole == null) (if (curR > 0f) curR else shape.height() / 2f) else shape.height() / 2f)
+        if (tmr.countDown) {
+            val remaining = tmr.chronoWhen - System.currentTimeMillis()
+            val total = countdownTotals.getOrPut(tmr.key + tmr.chronoWhen) { max(remaining, 1000L) }
+            timerRing.timer(ORANGE, tmr.chronoWhen, total)
+        } else {
+            timerRing.stopwatch(ORANGE, tmr.chronoWhen)
+        }
+    }
+
     private fun openShade() {
         if (!prefs.b(Prefs.F_TAP_SHADE)) return
         haptic()
@@ -276,6 +311,16 @@ class IslandController(private val ctx: AccessibilityService) {
         ringView.onEnd = { ringView.visibility = View.GONE }
         wm.addView(ringView, ringLp)
 
+        timerRing = TimerRingView(ctx).apply { visibility = View.GONE }
+        timerLp = WindowManager.LayoutParams(1, 1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            baseFlags() or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = lp.layoutInDisplayCutoutMode
+            if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+            windowAnimations = 0
+        }
+        wm.addView(timerRing, timerLp)
+
         applyGeometry()
         IslandBus.listen(busListener)
         prefs.sp.registerOnSharedPreferenceChangeListener(prefListener)
@@ -291,6 +336,7 @@ class IslandController(private val ctx: AccessibilityService) {
         try { wm.removeView(root) } catch (_: Exception) { }
         try { wm.removeView(bubble) } catch (_: Exception) { }
         try { wm.removeView(ringView) } catch (_: Exception) { }
+        try { wm.removeView(timerRing) } catch (_: Exception) { }
     }
 
     fun onConfigChanged(c: Configuration) {
@@ -432,6 +478,7 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private fun tick() {
         if (!::root.isInitialized) return
+        updateTimerRing()
         val now = SystemClock.elapsedRealtime()
         val tk = transientKey
         if (tk != null && now > transientDeadline && !(mode == Mode.EXPANDED && shownKey == tk)) {

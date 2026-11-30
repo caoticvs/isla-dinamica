@@ -12,6 +12,7 @@ import android.view.ViewOutlineProvider
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.min
+import kotlin.math.max
 
 /** Barras de ecualizador animadas para la música. */
 class WaveView(context: Context) : View(context) {
@@ -390,5 +391,108 @@ class ProgressRingIcon(context: Context) : android.widget.FrameLayout(context) {
         r.set(s, s, width - s, height - s)
         canvas.drawArc(r, 0f, 360f, false, track)
         canvas.drawArc(r, -90f, 360f * fraction.coerceIn(0f, 1f), false, arc)
+    }
+}
+
+/**
+ * Contorno permanente de la cámara mientras corre el reloj:
+ * temporizador = el anillo se va borrando hasta desaparecer al terminar;
+ * cronómetro = una estela de luz que da una vuelta por minuto, como un segundero.
+ */
+class TimerRingView(context: Context) : View(context) {
+    private val d = context.resources.displayMetrics.density
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+        maskFilter = android.graphics.BlurMaskFilter(5f * d, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
+    private val shape = android.graphics.Path()
+    private val seg = android.graphics.Path()
+    private val pm = android.graphics.PathMeasure()
+    private var endMs = 0L
+    private var totalMs = 1L
+    private var startMs = 0L
+    private var countdown = true
+    private var active = false
+    var thicknessDp = 3f
+
+    init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+
+    fun setShape(hole: RectF, circle: Boolean, corner: Float) {
+        val gap = 3f * d
+        val r = RectF(hole.left - gap, hole.top - gap, hole.right + gap, hole.bottom + gap)
+        shape.reset()
+        if (circle) shape.addArc(r, -90f, 359.9f)
+        else {
+            val cr = (corner + gap).coerceAtMost(min(r.width(), r.height()) / 2f)
+            val cx = r.centerX()
+            shape.moveTo(cx, r.top); shape.lineTo(r.right - cr, r.top)
+            shape.arcTo(RectF(r.right - 2 * cr, r.top, r.right, r.top + 2 * cr), -90f, 90f)
+            shape.lineTo(r.right, r.bottom - cr)
+            shape.arcTo(RectF(r.right - 2 * cr, r.bottom - 2 * cr, r.right, r.bottom), 0f, 90f)
+            shape.lineTo(r.left + cr, r.bottom)
+            shape.arcTo(RectF(r.left, r.bottom - 2 * cr, r.left + 2 * cr, r.bottom), 90f, 90f)
+            shape.lineTo(r.left, r.top + cr)
+            shape.arcTo(RectF(r.left, r.top, r.left + 2 * cr, r.top + 2 * cr), 180f, 90f)
+            shape.lineTo(cx, r.top)
+        }
+        pm.setPath(shape, false)
+        invalidate()
+    }
+
+    fun timer(color: Int, endWallMs: Long, totalMs: Long) {
+        setColor(color); countdown = true; endMs = endWallMs; this.totalMs = max(totalMs, 1L); start()
+    }
+
+    fun stopwatch(color: Int, startWallMs: Long) {
+        setColor(color); countdown = false; startMs = startWallMs; start()
+    }
+
+    fun stop() { active = false; visibility = GONE }
+
+    private fun setColor(c: Int) { track.color = c; line.color = c; glow.color = c }
+    private fun start() { if (!active) { active = true; visibility = VISIBLE }; invalidate() }
+
+    override fun onDraw(canvas: Canvas) {
+        if (!active) return
+        val len = pm.length
+        if (len <= 0f) return
+        val sw = thicknessDp * d
+        line.strokeWidth = sw; glow.strokeWidth = sw * 2.2f; track.strokeWidth = sw
+        val now = System.currentTimeMillis()
+        seg.reset()
+        if (countdown) {
+            val f = ((endMs - now).toFloat() / totalMs).coerceIn(0f, 1f)
+            track.alpha = 45
+            canvas.drawPath(shape, track)
+            if (f > 0f) {
+                // Lo que queda se recorta desde el inicio, como una cuenta regresiva
+                pm.getSegment(len * (1f - f), len, seg, true)
+                glow.alpha = 150; line.alpha = 255
+                canvas.drawPath(seg, glow)
+                canvas.drawPath(seg, line)
+            }
+        } else {
+            val p = ((now - startMs) % 60_000L) / 60_000f
+            track.alpha = 40
+            canvas.drawPath(shape, track)
+            val tail = len * 0.18f
+            val head = len * p
+            // Estela que se desvanece detrás de la cabeza
+            for (i in 0 until 6) {
+                val a = head - tail * i / 6f
+                val b = head - tail * (i + 1) / 6f
+                seg.reset()
+                if (b >= 0) pm.getSegment(b, a, seg, true)
+                else { pm.getSegment(0f, a.coerceAtLeast(0f), seg, true); pm.getSegment(len + b, len, seg, true) }
+                line.alpha = (255 * (1f - i / 6f)).toInt()
+                canvas.drawPath(seg, line)
+            }
+            glow.alpha = 170
+            seg.reset(); pm.getSegment((head - len * 0.03f).coerceAtLeast(0f), head, seg, true)
+            canvas.drawPath(seg, glow)
+        }
+        postInvalidateOnAnimation()
     }
 }

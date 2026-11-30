@@ -303,6 +303,7 @@ class MainActivity : Activity() {
         toggle(f, "Música", Prefs.F_MEDIA, desc = "Portada, ondas, controles y barra de progreso. Desliza a los lados para cambiar de canción")
         toggle(f, "Llamadas", Prefs.F_CALL, desc = "Contestar, colgar y duración de la llamada")
         toggle(f, "Temporizadores y cronómetros", Prefs.F_TIMER, desc = "Del reloj, grabadoras, navegación…")
+        toggle(f, "Contorno de la cámara con el reloj", Prefs.F_TIMER_RING, desc = "Temporizador: la luz se va borrando hasta terminar. Cronómetro: una estela da una vuelta por minuto")
         toggle(f, "Actividades en vivo", Prefs.F_LIVE, desc = "Uber, Google Maps, entregas y demás apps con \"Actualizaciones en vivo\"")
         toggle(f, "Usar la vista del sistema al expandir", Prefs.F_SYSVIEW, desc = "Cronómetro, temporizador y actividades en vivo se ven igual que en el panel de notificaciones, con sus botones")
         f.addView(button("Quitar el chip junto al reloj", false) { chipHelp() }.apply {
