@@ -17,7 +17,6 @@ class Prefs(context: Context) {
         const val F_CHARGE = "f_charge"
         const val F_PROGRESS = "f_progress"
         const val F_LOWBAT = "f_lowbat"
-        const val F_DUAL = "f_dual"
         const val F_REPLY = "f_reply"
         const val F_HAPTIC = "f_haptic"
         const val F_ART_COLOR = "f_art_color"

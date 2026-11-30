@@ -346,7 +346,6 @@ class MainActivity : Activity() {
         toggle(f, "Descargas y progreso", Prefs.F_PROGRESS)
         toggle(f, "Animación de carga", Prefs.F_CHARGE)
         toggle(f, "Aviso de batería baja", Prefs.F_LOWBAT)
-        toggle(f, "Isla doble", Prefs.F_DUAL, desc = "Una burbuja al lado cuando hay dos actividades. Tócala para alternar")
         toggle(f, "Vibración", Prefs.F_HAPTIC)
 
         section("5 · Estilo y animación")

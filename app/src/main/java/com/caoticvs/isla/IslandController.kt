@@ -62,11 +62,6 @@ class IslandController(private val ctx: AccessibilityService) {
     private lateinit var root: FrameLayout
     private lateinit var lp: WindowManager.LayoutParams
     private val bg = GradientDrawable()
-    private lateinit var bubble: FrameLayout
-    private lateinit var bubbleLp: WindowManager.LayoutParams
-    private val bubbleBg = GradientDrawable()
-    private var bubbleShown = false
-    private var bubbleKey: String? = null
 
     private var mode = Mode.HIDDEN
     private var shownKey: String? = null
@@ -370,27 +365,6 @@ class IslandController(private val ctx: AccessibilityService) {
         wm.addView(win, lp)
         wm.addView(touch, tlp)
 
-        bubble = FrameLayout(ctx).apply {
-            background = bubbleBg
-            clipToOutline = true
-            visibility = View.GONE
-        }
-        bubbleLp = WindowManager.LayoutParams(
-            compactH, compactH,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            baseFlags(),
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = lp.layoutInDisplayCutoutMode
-            if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
-        }
-        bubble.setOnClickListener {
-            pinnedKey = bubbleKey
-            haptic()
-            render(force = true)
-        }
-        wm.addView(bubble, bubbleLp)
 
         ringView = RingView(ctx).apply { visibility = View.GONE }
         ringLp = WindowManager.LayoutParams(
@@ -431,7 +405,6 @@ class IslandController(private val ctx: AccessibilityService) {
         anim?.cancel()
         try { wm.removeView(win) } catch (_: Exception) { }
         try { wm.removeView(touch) } catch (_: Exception) { }
-        try { wm.removeView(bubble) } catch (_: Exception) { }
         try { wm.removeView(ringView) } catch (_: Exception) { }
         try { wm.removeView(timerRing) } catch (_: Exception) { }
     }
@@ -451,12 +424,10 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private fun applyGeometry() {
         bg.setColor(prefs.color)
-        bubbleBg.setColor(prefs.color)
         lp.x = dp(prefs.xDp)
         lp.y = dp(prefs.yDp)
         lp.width = even(screenW)
         lp.height = canvasH
-        bubbleLp.y = lp.y
         if (::tlp.isInitialized) {
             tlp.x = lp.x; tlp.y = lp.y
             try { if (touch.isAttachedToWindow) wm.updateViewLayout(touch, tlp) } catch (_: Exception) { }
@@ -538,7 +509,6 @@ class IslandController(private val ctx: AccessibilityService) {
         }
         if (hiddenNow()) {
             root.visibility = View.GONE
-            setBubble(null)
             if (mode != Mode.HIDDEN) updateTouchWindow(Mode.HIDDEN, 1, 1)
             mode = Mode.HIDDEN
             return
@@ -568,7 +538,6 @@ class IslandController(private val ctx: AccessibilityService) {
                 shown = still
                 updater?.invoke()
                 refreshDots(true)
-                setBubble(null)
                 return
             }
         }
@@ -579,20 +548,15 @@ class IslandController(private val ctx: AccessibilityService) {
             else -> Mode.COMPACT
         }
 
-        val secondary = if (prefs.b(Prefs.F_DUAL) && targetMode == Mode.COMPACT)
-            list.firstOrNull { it.key != primary?.key } else null
-
         if (!force && targetMode == mode && primary?.key == shownKey && primary?.signature() == shown?.signature()) {
             shown = primary
             updater?.invoke()
             refreshDots(mode == Mode.COMPACT)
-            setBubble(secondary)
             return
         }
         shown = primary
         shownKey = primary?.key
         switchTo(targetMode, primary)
-        setBubble(secondary)
     }
 
     private fun Show.signature(): String = when {
@@ -886,7 +850,6 @@ class IslandController(private val ctx: AccessibilityService) {
         lastTouch = SystemClock.elapsedRealtime()
         haptic()
         switchTo(Mode.EXPANDED, s)
-        setBubble(null)
     }
 
     private fun collapse() {
@@ -918,49 +881,6 @@ class IslandController(private val ctx: AccessibilityService) {
         mode = Mode.HIDDEN
         shownKey = null
         render(force = true)
-    }
-
-    private fun setBubble(s: Show?) {
-        if (!::bubble.isInitialized) return
-        if (s == null) {
-            if (bubbleShown) {
-                bubble.animate().scaleX(0f).scaleY(0f).setDuration(150).withEndAction { bubble.visibility = View.GONE }.start()
-                bubbleShown = false
-            }
-            bubbleKey = null
-            return
-        }
-        val size = compactH
-        if (bubbleKey != s.key) {
-            bubble.removeAllViews()
-            // Círculo negro del alto de la isla, con la imagen adentro y un margen (estilo HyperOS)
-            val iv = ImageView(ctx)
-            iv.scaleType = ImageView.ScaleType.CENTER_CROP
-            val inset = max(dp(4), (size * 0.14f).toInt())
-            val inner = size - inset * 2
-            when {
-                s.media?.art != null -> iv.setImageBitmap(s.media.art)
-                s.media != null -> iv.setImageDrawable(appIcon(s.media.pkg))
-                s.type == ItemType.CALL -> { iv.setImageResource(android.R.drawable.sym_action_call); iv.setColorFilter(GREEN); iv.scaleType = ImageView.ScaleType.FIT_CENTER }
-                else -> iv.setImageDrawable(s.item?.largeIcon ?: s.item?.icon)
-            }
-            iv.roundCorners(inner / 2f)
-            bubble.addView(iv, FrameLayout.LayoutParams(inner, inner, Gravity.CENTER))
-            bubbleKey = s.key
-        }
-        bubbleLp.width = size
-        bubbleLp.height = size
-        bubbleLp.x = lp.x + compactW / 2 + dp(5) + size / 2
-        bubbleLp.y = lp.y
-        bubbleBg.cornerRadius = size / 2f * prefs.roundPct / 100f
-        try { wm.updateViewLayout(bubble, bubbleLp) } catch (_: Exception) { }
-        if (!bubbleShown) {
-            bubble.visibility = View.VISIBLE
-            bubble.scaleX = 0f; bubble.scaleY = 0f
-            bubble.animate().scaleX(1f).scaleY(1f).setStartDelay(prefs.animMs / 2L)
-                .setInterpolator(OvershootInterpolator(2f)).setDuration(260).start()
-            bubbleShown = true
-        }
     }
 
     // ------------------------------------------------------------ gestos
