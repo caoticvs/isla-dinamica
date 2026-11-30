@@ -12,7 +12,6 @@ import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -130,7 +129,6 @@ class IslandController(private val ctx: AccessibilityService) {
             val side = max(dp(9), (compactH * 0.32f).toInt()) + inner + dp(10)
             return min(max(user, holeW + side * 2), wideW)
         }
-    private var cachedHoleW = 0
     private val compactH get() = max(idleH, dp(28))
 
     // ------------------------------------------------------------ anillo de la cámara
@@ -153,7 +151,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 }
             }
             val r = cut.boundingRectTop
-            if (r != null && !r.isEmpty) {
+            if (!r.isEmpty) {
                 val size = min(r.width(), r.height()).toFloat()
                 return android.graphics.RectF(r.exactCenterX() - size / 2, r.bottom - size, r.exactCenterX() + size / 2, r.bottom.toFloat())
             }
@@ -419,7 +417,6 @@ class IslandController(private val ctx: AccessibilityService) {
         }
         wm.addView(timerRing, timerLp)
 
-        cachedHoleW = cameraHole()?.first?.width()?.toInt() ?: 0
         applyGeometry()
         IslandBus.listen(busListener)
         prefs.sp.registerOnSharedPreferenceChangeListener(prefListener)
@@ -441,7 +438,6 @@ class IslandController(private val ctx: AccessibilityService) {
 
     fun onConfigChanged(c: Configuration) {
         landscape = c.orientation == Configuration.ORIENTATION_LANDSCAPE
-        cachedHoleW = cameraHole()?.first?.width()?.toInt() ?: 0
         applyGeometry()
         render(force = true)
     }
@@ -616,6 +612,7 @@ class IslandController(private val ctx: AccessibilityService) {
         val staleRecent = IslandBus.recent.keys.filter { it !in keys && !it.startsWith("test") }
         staleRecent.forEach { IslandBus.recent.remove(it); changed = true }
         if (pinnedKey != null && (pinnedKey in stale || pinnedKey in staleRecent)) pinnedKey = null
+        countdownTotals.keys.removeAll { k -> IslandBus.ongoing.keys.none { k.startsWith(it) } }
         if (changed) {
             if (shownKey in stale || shownKey in staleRecent) { mode = Mode.HIDDEN; shownKey = null }
             render(force = true)
@@ -658,11 +655,11 @@ class IslandController(private val ctx: AccessibilityService) {
             }
             Mode.COMPACT -> {
                 w = compactW; hh = compactH
-                val r = buildCompact(s!!, w, hh); view = r.first; upd = r.second
+                val r = buildCompact(s!!, hh); view = r.first; upd = r.second
             }
             Mode.PEEK -> {
                 w = wideW; hh = dp(64) + cameraGap()
-                view = buildPeek(s!!.item!!, w, hh); upd = null
+                view = buildPeek(s!!.item!!); upd = null
             }
             Mode.EXPANDED -> {
                 w = wideW
@@ -1024,14 +1021,10 @@ class IslandController(private val ctx: AccessibilityService) {
             lastTouch = SystemClock.elapsedRealtime()
             gd.onTouchEvent(ev)
         }
+        // Isla abierta: gestos sobre la tarjeta (deslizar entre páginas, cerrar)
         root.setOnTouchListener { _, ev ->
-            if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
-                if (mode == Mode.EXPANDED) collapse()
-                true
-            } else {
-                lastTouch = SystemClock.elapsedRealtime()
-                gd.onTouchEvent(ev)
-            }
+            lastTouch = SystemClock.elapsedRealtime()
+            gd.onTouchEvent(ev)
         }
     }
 
@@ -1236,7 +1229,7 @@ class IslandController(private val ctx: AccessibilityService) {
 
     // ---- Compacta: icono a la izquierda, dato a la derecha
 
-    private fun buildCompact(s: Show, w: Int, hh: Int): Pair<View, (() -> Unit)?> {
+    private fun buildCompact(s: Show, hh: Int): Pair<View, (() -> Unit)?> {
         val r = row()
         // Márgenes proporcionales a la altura: los elementos "respiran" dentro de la píldora
         val vpad = max(dp(5), (hh * 0.16f).toInt())
@@ -1322,7 +1315,7 @@ class IslandController(private val ctx: AccessibilityService) {
 
     // ---- Vistazo: notificación entrante
 
-    private fun buildPeek(it: IslandItem, w: Int, hh: Int): View {
+    private fun buildPeek(it: IslandItem): View {
         val r = row()
         r.setPadding(dp(12), cameraGap(), dp(16), dp(10))
         r.addView(img(it.largeIcon ?: it.icon, dp(46)))
@@ -1434,7 +1427,7 @@ class IslandController(private val ctx: AccessibilityService) {
         var lastCustom = ""
         var lastOut = ""
         var wasPlaying = m0.playing
-        var tone = 0
+        var tone: Int
         val upd: () -> Unit = upd@{
             val mm = shown?.media ?: return@upd
             val sig = mm.pkg + mm.title + mm.artist + (mm.art?.generationId ?: 0)
@@ -1533,7 +1526,7 @@ class IslandController(private val ctx: AccessibilityService) {
         } catch (_: Exception) { }
     }
 
-    private fun buildSystemCard(s: Show, w: Int): Pair<View, (() -> Unit)?>? {
+    private fun buildSystemCard(s: Show): Pair<View, (() -> Unit)?>? {
         val it = s.item ?: return null
         val n = it.notification ?: return null
         val box = FrameLayout(ctx)
@@ -1557,7 +1550,7 @@ class IslandController(private val ctx: AccessibilityService) {
     private fun buildExpanded(s: Show, w: Int): Pair<View, (() -> Unit)?> {
         if (s.type == ItemType.MEDIA) return buildMediaPlayer(s, w)
         if ((s.type == ItemType.TIMER || s.type == ItemType.LIVE) && prefs.b(Prefs.F_SYSVIEW)) {
-            buildSystemCard(s, w)?.let { return it }
+            buildSystemCard(s)?.let { return it }
         }
         val c = col()
         c.setPadding(dp(18), cameraGap() + dp(4), dp(18), dp(16))
@@ -1593,6 +1586,7 @@ class IslandController(private val ctx: AccessibilityService) {
         }
 
         when (s.type) {
+            ItemType.MEDIA -> {}   // la música usa buildMediaPlayer (ver arriba)
             ItemType.NOTIFICATION -> {
                 val it = s.item!!
                 val head = row()
@@ -1652,89 +1646,6 @@ class IslandController(private val ctx: AccessibilityService) {
                     c.addView(rr)
                     replyField = et
                 }
-            }
-
-            ItemType.MEDIA -> {
-                val m = s.media!!
-                val top = row()
-                val artD = m.art?.let { android.graphics.drawable.BitmapDrawable(ctx.resources, it) } ?: appIcon(m.pkg)
-                top.addView(img(artD, dp(62), dpf(14f)))
-                val txt = col()
-                txt.addView(tv(m.title, 16f, pal.islandText, bold = true))
-                txt.addView(tv(m.artist, 14f, grey).apply { setPadding(0, dp(3), 0, 0) })
-                top.addView(weighted(txt, dp(14)))
-                val wave = WaveView(ctx).apply { color = accent; playing = m.playing }
-                top.addView(wave, LinearLayout.LayoutParams(dp(26), dp(22)))
-                c.addView(top)
-
-                val seek = SquigglyProgress(ctx).apply { color = accent; playing = m.playing }
-                var dragging = false
-                seek.onDrag = { d -> dragging = d; lastTouch = SystemClock.elapsedRealtime() }
-                seek.onSeek = { f ->
-                    shown?.media?.let { mm -> if (mm.duration > 0) mm.controller.transportControls.seekTo((mm.duration * f).toLong()) }
-                }
-                val seekWrap = col()
-                seekWrap.setPadding(0, dp(14), 0, 0)
-                seekWrap.addView(seek, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)))
-                val times = row()
-                times.setPadding(dp(6), 0, dp(6), 0)
-                val tPos = tv("0:00", 11.5f, grey)
-                val tDur = tv("0:00", 11.5f, grey)
-                times.addView(tPos); times.addView(spacer()); times.addView(tDur)
-                seekWrap.addView(times)
-                c.addView(seekWrap)
-
-                val ctrl = row()
-                ctrl.gravity = Gravity.CENTER
-                ctrl.setPadding(0, dp(12), 0, 0)
-                fun ctl(res: Int, size: Int, onClick: () -> Unit): ImageView = ImageView(ctx).apply {
-                    setImageResource(res)
-                    setColorFilter(pal.islandText)
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    setPadding(dp(10), dp(10), dp(10), dp(10))
-                    layoutParams = LinearLayout.LayoutParams(size, size).apply { leftMargin = dp(16); rightMargin = dp(16) }
-                    setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); haptic(); onClick() }
-                }
-                val prev = ctl(android.R.drawable.ic_media_previous, dp(48)) { shown?.media?.controller?.transportControls?.skipToPrevious() }
-                // Botón de play estilo Pixel: cuadrado redondeado que se vuelve círculo al pausar
-                val playSize = dp(60)
-                val playBg = GradientDrawable().apply { setColor(accent); cornerRadius = if (m.playing) dpf(18f) else playSize / 2f }
-                val play = ctl(android.R.drawable.ic_media_pause, playSize) {
-                    val mm = shown?.media ?: return@ctl
-                    if (mm.playing) mm.controller.transportControls.pause() else mm.controller.transportControls.play()
-                }.apply {
-                    background = playBg
-                    setColorFilter(onAccentFor(accent))
-                    setPadding(dp(17), dp(17), dp(17), dp(17))
-                }
-                val next = ctl(android.R.drawable.ic_media_next, dp(48)) { shown?.media?.controller?.transportControls?.skipToNext() }
-                ctrl.addView(prev); ctrl.addView(play); ctrl.addView(next)
-                c.addView(ctrl)
-
-                var wasPlaying = m.playing
-                upd = {
-                    shown?.media?.let { mm ->
-                        wave.playing = mm.playing
-                        seek.playing = mm.playing
-                        play.setImageResource(if (mm.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
-                        if (mm.playing != wasPlaying) {
-                            wasPlaying = mm.playing
-                            val from = playBg.cornerRadius
-                            val to = if (mm.playing) dpf(18f) else playSize / 2f
-                            ValueAnimator.ofFloat(from, to).apply {
-                                duration = 350
-                                interpolator = OvershootInterpolator(1.5f)
-                                addUpdateListener { a -> playBg.cornerRadius = a.animatedValue as Float }
-                                start()
-                            }
-                        }
-                        val pos = mm.livePosition()
-                        if (!dragging && mm.duration > 0) seek.progress = pos.toFloat() / mm.duration
-                        tPos.text = fmt(pos)
-                        tDur.text = if (mm.duration > 0) fmt(mm.duration) else "--:--"
-                    }
-                }
-                upd()
             }
 
             ItemType.CALL -> {

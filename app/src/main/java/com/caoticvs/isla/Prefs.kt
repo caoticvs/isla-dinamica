@@ -33,7 +33,6 @@ class Prefs(context: Context) {
         const val RING_W = "ring_w"
         const val HIDE_IDLE = "hide_idle"
         const val HIDE_LANDSCAPE = "hide_landscape"
-        const val SHOW_LOCK = "show_lock"
         const val W = "w"
         const val H = "h"
         const val Y = "y"

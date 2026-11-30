@@ -31,7 +31,6 @@ class NotifListener : NotificationListenerService() {
         super.onListenerConnected()
         instance = this
         prefs = Prefs(this)
-        IslandBus.listenerConnected = true
         try {
             val m = getSystemService(MediaSessionManager::class.java)
             msm = m
@@ -45,7 +44,6 @@ class NotifListener : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
-        IslandBus.listenerConnected = false
         instance = null
         try { msm?.removeOnActiveSessionsChangedListener(sessionsListener) } catch (_: Exception) { }
         callbacks.forEach { (c, cb) -> c.unregisterCallback(cb) }
@@ -279,8 +277,6 @@ class NotifListener : NotificationListenerService() {
                 )
             }
             chrono && ongoing && prefs.b(Prefs.F_TIMER) -> {
-                val cd = Build.VERSION.SDK_INT >= 24 &&
-                        ex.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)
                 IslandBus.putOngoing(
                     base.copy(type = ItemType.TIMER, showChrono = true, chronoWhen = n.`when`, countDown = cd)
                 )
