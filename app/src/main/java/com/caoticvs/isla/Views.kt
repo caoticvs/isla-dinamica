@@ -202,9 +202,9 @@ class RingView(context: Context) : View(context) {
     init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
 
     /** hole: rectángulo del hueco en coordenadas de esta vista. */
-    fun play(color: Int, hole: RectF, circle: Boolean, durationMs: Long, corner: Float = hole.height() / 2f) {
+    fun play(color: Int, hole: RectF, circle: Boolean, durationMs: Long, corner: Float = hole.height() / 2f, gapPx: Float = 3f * d) {
         glow.color = color; line.color = color
-        val gap = 3f * d
+        val gap = gapPx
         val r = RectF(hole.left - gap, hole.top - gap, hole.right + gap, hole.bottom + gap)
         shape.reset()
         if (circle) {

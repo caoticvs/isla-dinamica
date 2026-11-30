@@ -69,6 +69,8 @@ object IslandBus {
     val ongoing = LinkedHashMap<String, IslandItem>()
     /** Avisos de paso (notificaciones, carga, batería baja). */
     val transient = ArrayDeque<IslandItem>()
+    /** Notificaciones recientes que se pueden ver y responder desde el carrusel. */
+    val recent = LinkedHashMap<String, IslandItem>()
     var media: MediaInfo? = null
     /** Ícono pequeño (monocromo) de la notificación de música de cada app. */
     val mediaIcons = HashMap<String, Drawable>()
@@ -86,7 +88,9 @@ object IslandBus {
     }
 
     fun removeOngoing(key: String) = main.post {
-        if (ongoing.remove(key) != null) listeners.toList().forEach { it() }
+        val a = ongoing.remove(key) != null
+        val b = recent.remove(key) != null
+        if (a || b) listeners.toList().forEach { it() }
         if (transient.removeAll { it.key == key }) listeners.toList().forEach { it() }
     }
 

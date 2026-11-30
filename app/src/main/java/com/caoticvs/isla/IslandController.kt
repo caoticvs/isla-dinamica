@@ -199,7 +199,8 @@ class IslandController(private val ctx: AccessibilityService) {
         ringView.thicknessDp = prefs.i(Prefs.RING_W, 3).toFloat()
         ringView.visibility = View.VISIBLE
         val hr = android.graphics.RectF(m.toFloat(), m.toFloat(), m + shape.width(), m + shape.height())
-        ringView.play(ringColorFor(pkg), hr, circle, max(1800L, prefs.notifSecs * 700L), corner)
+        ringView.play(ringColorFor(pkg), hr, circle, max(1800L, prefs.notifSecs * 700L), corner,
+            gapPx = if (islandVisible || hole == null) 0f else dpf(3f))
         haptic()
     }
 
@@ -449,6 +450,9 @@ class IslandController(private val ctx: AccessibilityService) {
         }
         IslandBus.ongoing.values.filter { it.type == ItemType.LIVE && !urgentLive(it) }.forEach { out.add(Show(it.key, it.type, it, null)) }
         IslandBus.ongoing.values.filter { it.type == ItemType.PROGRESS }.forEach { out.add(Show(it.key, it.type, it, null)) }
+        if (prefs.b(Prefs.F_RING)) {
+            IslandBus.recent.values.reversed().forEach { out.add(Show(it.key, ItemType.NOTIFICATION, it, null)) }
+        }
         out.removeAll { it.key in dismissed }
         val p = pinnedKey
         if (p != null) {
@@ -478,6 +482,10 @@ class IslandController(private val ctx: AccessibilityService) {
                 IslandBus.transient.removeFirst()
                 if (transientKey == f.key) transientKey = null
                 if (!hiddenNow()) ring(f.pkg)
+                // Queda como página del carrusel para leerla o responderla
+                IslandBus.recent.remove(f.key)
+                IslandBus.recent[f.key] = f
+                while (IslandBus.recent.size > 4) IslandBus.recent.remove(IslandBus.recent.keys.first())
             }
         }
         if (hiddenNow()) {
@@ -518,7 +526,7 @@ class IslandController(private val ctx: AccessibilityService) {
 
         val targetMode = when {
             primary == null -> Mode.IDLE
-            primary.type == ItemType.NOTIFICATION -> Mode.PEEK
+            primary.type == ItemType.NOTIFICATION && t != null -> Mode.PEEK
             else -> Mode.COMPACT
         }
 
@@ -528,6 +536,7 @@ class IslandController(private val ctx: AccessibilityService) {
         if (!force && targetMode == mode && primary?.key == shownKey && primary?.signature() == shown?.signature()) {
             shown = primary
             updater?.invoke()
+            refreshDots(mode == Mode.COMPACT)
             setBubble(secondary)
             return
         }
@@ -617,7 +626,8 @@ class IslandController(private val ctx: AccessibilityService) {
                 view.animate().alpha(1f).setStartDelay((prefs.animMs * 0.35f).toLong()).setDuration(160).start()
             }
         }
-        refreshDots(newMode == Mode.EXPANDED)
+        dotsSig = ""
+        refreshDots(newMode == Mode.EXPANDED || newMode == Mode.COMPACT)
         updateTimerRing()
 
         // Toques: la isla en reposo deja pasar los toques
@@ -669,7 +679,8 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private fun refreshDots(show: Boolean) {
         val p = if (show) pages() else emptyList()
-        val sig = if (p.size > 1) p.joinToString { it.key } + "|" + shownKey else ""
+        val small = mode == Mode.COMPACT
+        val sig = if (p.size > 1) p.joinToString { it.key } + "|" + shownKey + small else ""
         if (sig == dotsSig) return
         dotsSig = sig
         dotsView?.let { root.removeView(it) }
@@ -689,11 +700,20 @@ class IslandController(private val ctx: AccessibilityService) {
                     if (to != from) goToPage(pg, if (to > from) 1 else -1)
                 }
             }
-            box.addView(dot, LinearLayout.LayoutParams(if (active) dp(18) else dp(7), dp(7)).apply {
+            if (small) {
+                dot.isClickable = false
+                box.addView(dot, LinearLayout.LayoutParams(if (active) dp(7) else dp(3), dp(3)).apply {
+                    leftMargin = dp(1); rightMargin = dp(1)
+                })
+            } else box.addView(dot, LinearLayout.LayoutParams(if (active) dp(18) else dp(7), dp(7)).apply {
                 leftMargin = dp(3); rightMargin = dp(3)
             })
         }
-        root.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(24),
+        if (small) {
+            // Puntitos debajo de la cámara, dentro de la isla compacta
+            root.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(8),
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = max(dp(1), (compactH * 0.06f).toInt()) })
+        } else root.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(24),
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(2) })
         dotsView = box
     }
@@ -713,7 +733,7 @@ class IslandController(private val ctx: AccessibilityService) {
         shown = pg
         shownKey = pg.key
         dotsSig = ""
-        switchTo(Mode.EXPANDED, pg, dir)
+        switchTo(if (mode == Mode.COMPACT) Mode.COMPACT else Mode.EXPANDED, pg, dir)
     }
 
     private fun expand() {
@@ -739,6 +759,9 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private fun dismissCurrent() {
         val k = shownKey ?: return
+        if (IslandBus.recent.remove(k) != null) {
+            haptic(); pinnedKey = null; mode = Mode.HIDDEN; shownKey = null; render(force = true); return
+        }
         if (IslandBus.transient.any { it.key == k }) {
             IslandBus.transient.removeAll { it.key == k }
             transientKey = null
@@ -830,6 +853,9 @@ class IslandController(private val ctx: AccessibilityService) {
                 } else if (mode == Mode.EXPANDED && abs(vx) > 500 && pages().size > 1) {
                     changePage(if (vx < 0) 1 else -1)
                     return true
+                } else if (mode == Mode.COMPACT && abs(vx) > 500 && pages().size > 1) {
+                    changePage(if (vx < 0) 1 else -1)
+                    return true
                 } else if (mode == Mode.COMPACT && shown?.media != null && abs(vx) > 600) {
                     val tc = shown!!.media!!.controller.transportControls
                     if (vx < 0) tc.skipToNext() else tc.skipToPrevious()
@@ -873,6 +899,8 @@ class IslandController(private val ctx: AccessibilityService) {
             return
         }
         val it = s.item ?: return
+        IslandBus.recent.remove(it.key)
+        if (pinnedKey == it.key) pinnedKey = null
         if (it.pkg == ctx.packageName) return
         if (!sendPI(it.contentIntent)) launchApp(it.pkg)
     }
@@ -892,6 +920,7 @@ class IslandController(private val ctx: AccessibilityService) {
         for (ri in inputs) b.putCharSequence(ri.resultKey, text)
         RemoteInput.addResultsToIntent(inputs, intent, b)
         sendPI(action.actionIntent, intent)
+        shownKey?.let { k -> IslandBus.recent.remove(k); if (pinnedKey == k) pinnedKey = null }
     }
 
     private fun setFocusable(on: Boolean) {
@@ -1126,6 +1155,7 @@ class IslandController(private val ctx: AccessibilityService) {
             ItemType.NOTIFICATION -> {
                 r.addView(img(s.item!!.largeIcon ?: s.item.icon, inner))
                 r.addView(spacer())
+                if (s.item.largeIcon != null && s.item.icon != null) r.addView(img(s.item.icon, (inner * 0.72f).toInt(), dpf(6f)))
             }
         }
         return Pair(r, upd)
