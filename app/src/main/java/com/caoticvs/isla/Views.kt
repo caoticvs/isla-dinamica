@@ -389,13 +389,14 @@ fun Bitmap.pastel(): Int? {
 /** Ícono rodeado por un anillo de progreso (estilo HyperOS): se vacía mientras corre el temporizador. */
 class ProgressRingIcon(context: Context) : android.widget.FrameLayout(context) {
     val icon = android.widget.ImageView(context).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }
-    var fraction = -1f          // -1 = sin anillo de progreso
+    var fraction = -1f          // -1 = sin anillo de progreso, -2 = girando (aún sin datos)
         set(v) { field = v; invalidate() }
     var color: Int = Color.WHITE
-        set(v) { field = v; arc.color = v; track.color = v; track.alpha = 60; invalidate() }
+        set(v) { field = v; arc.color = v; track.color = v; track.alpha = 40; invalidate() }
     private val d = context.resources.displayMetrics.density
-    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.4f * d; strokeCap = Paint.Cap.ROUND }
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.4f * d; alpha = 60 }
+    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f * d; strokeCap = Paint.Cap.ROUND }
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f * d; alpha = 40 }
+    private val t0 = System.nanoTime()
     private val r = RectF()
 
     init {
@@ -407,11 +408,15 @@ class ProgressRingIcon(context: Context) : android.widget.FrameLayout(context) {
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
-        if (fraction < 0f) return
+        if (fraction == -1f) return
         val s = arc.strokeWidth / 2f + 0.5f
         r.set(s, s, width - s, height - s)
         canvas.drawArc(r, 0f, 360f, false, track)
-        canvas.drawArc(r, -90f, 360f * fraction.coerceIn(0f, 1f), false, arc)
+        if (fraction == -2f) {
+            val t = (System.nanoTime() - t0) / 1_000_000_000f
+            canvas.drawArc(r, (t * 300f) % 360f, 90f, false, arc)
+            postInvalidateOnAnimation()
+        } else canvas.drawArc(r, -90f, 360f * fraction.coerceIn(0f, 1f), false, arc)
     }
 }
 

@@ -371,7 +371,8 @@ class IslandController(private val ctx: AccessibilityService) {
     private fun candidates(): List<Show> {
         val out = ArrayList<Show>()
         IslandBus.ongoing.values.filter { it.type == ItemType.CALL }.forEach { out.add(Show(it.key, it.type, it, null)) }
-        IslandBus.ongoing.values.filter { it.type == ItemType.LIVE }.forEach { out.add(Show(it.key, it.type, it, null)) }
+        val urgentLive = { it: IslandItem -> it.badge.isNotEmpty() || it.showChrono }
+        IslandBus.ongoing.values.filter { it.type == ItemType.LIVE && urgentLive(it) }.forEach { out.add(Show(it.key, it.type, it, null)) }
         IslandBus.ongoing.values.filter { it.type == ItemType.TIMER }.forEach { out.add(Show(it.key, it.type, it, null)) }
         val m = IslandBus.media
         if (m != null && prefs.b(Prefs.F_MEDIA)) {
@@ -381,6 +382,7 @@ class IslandController(private val ctx: AccessibilityService) {
             val key = "media:" + m.pkg
             if (recent && key !in dismissed) out.add(Show(key, ItemType.MEDIA, null, m))
         }
+        IslandBus.ongoing.values.filter { it.type == ItemType.LIVE && !urgentLive(it) }.forEach { out.add(Show(it.key, it.type, it, null)) }
         IslandBus.ongoing.values.filter { it.type == ItemType.PROGRESS }.forEach { out.add(Show(it.key, it.type, it, null)) }
         out.removeAll { it.key in dismissed }
         val p = pinnedKey
@@ -697,21 +699,24 @@ class IslandController(private val ctx: AccessibilityService) {
         val size = compactH
         if (bubbleKey != s.key) {
             bubble.removeAllViews()
+            // Círculo negro del alto de la isla, con la imagen adentro y un margen (estilo HyperOS)
             val iv = ImageView(ctx)
             iv.scaleType = ImageView.ScaleType.CENTER_CROP
-            val pad = dp(5)
+            val inset = max(dp(4), (size * 0.14f).toInt())
+            val inner = size - inset * 2
             when {
-                s.media?.art != null -> { iv.setImageBitmap(s.media.art); iv.roundCorners(size / 2f) }
-                s.media != null -> { iv.setImageDrawable(appIcon(s.media.pkg)); iv.setPadding(pad, pad, pad, pad) }
-                s.type == ItemType.CALL -> { iv.setImageResource(android.R.drawable.sym_action_call); iv.setColorFilter(GREEN); iv.setPadding(pad, pad, pad, pad) }
-                else -> { iv.setImageDrawable(s.item?.icon); iv.setPadding(pad, pad, pad, pad) }
+                s.media?.art != null -> iv.setImageBitmap(s.media.art)
+                s.media != null -> iv.setImageDrawable(appIcon(s.media.pkg))
+                s.type == ItemType.CALL -> { iv.setImageResource(android.R.drawable.sym_action_call); iv.setColorFilter(GREEN); iv.scaleType = ImageView.ScaleType.FIT_CENTER }
+                else -> iv.setImageDrawable(s.item?.largeIcon ?: s.item?.icon)
             }
-            bubble.addView(iv, FrameLayout.LayoutParams(size, size))
+            iv.roundCorners(inner / 2f)
+            bubble.addView(iv, FrameLayout.LayoutParams(inner, inner, Gravity.CENTER))
             bubbleKey = s.key
         }
         bubbleLp.width = size
         bubbleLp.height = size
-        bubbleLp.x = lp.x + compactW / 2 + dp(6) + size / 2
+        bubbleLp.x = lp.x + compactW / 2 + dp(5) + size / 2
         bubbleLp.y = lp.y
         bubbleBg.cornerRadius = size / 2f * prefs.roundPct / 100f
         try { wm.updateViewLayout(bubble, bubbleLp) } catch (_: Exception) { }
@@ -912,7 +917,8 @@ class IslandController(private val ctx: AccessibilityService) {
             val total = countdownTotals.getOrPut(it.key + it.chronoWhen) { max(remaining, 1000L) }
             return (remaining.toFloat() / total).coerceIn(0f, 1f)
         }
-        if (it.progressMax > 0 && it.progress >= 0) return it.progress.toFloat() / it.progressMax
+        if (it.progressMax > 0 && it.progress > 0) return it.progress.toFloat() / it.progressMax
+        if (it.progressMax > 0 || it.progress < 0 && it.type == ItemType.LIVE && it.badge.isEmpty() && !it.showChrono) return -2f
         return -1f
     }
 
@@ -955,7 +961,7 @@ class IslandController(private val ctx: AccessibilityService) {
     private fun liveValue(it: IslandItem, color: Int, sp: Float): View = when {
         it.showChrono -> chrono(it, sp, color)
         it.badge.isNotEmpty() -> tv(it.badge.take(9), sp, color, bold = true)
-        it.progressMax > 0 && it.progress >= 0 -> tv("${it.progress * 100 / it.progressMax}%", sp, color, bold = true)
+        it.progressMax > 0 && it.progress > 0 -> tv("${it.progress * 100 / it.progressMax}%", sp, color, bold = true)
         else -> tv(shortInfo(it), sp, color, bold = true)
     }
 
