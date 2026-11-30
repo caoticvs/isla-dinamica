@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewOutlineProvider
 import kotlin.math.abs
 import kotlin.math.sin
+import kotlin.math.min
 
 /** Barras de ecualizador animadas para la música. */
 class WaveView(context: Context) : View(context) {
@@ -279,4 +280,74 @@ fun iconColor(d: android.graphics.drawable.Drawable): Int? {
         hsv[1] = hsv[1].coerceIn(0.5f, 1f); hsv[2] = hsv[2].coerceIn(0.9f, 1f)
         Color.HSVToColor(hsv)
     } catch (_: Exception) { null }
+}
+
+/** Íconos dibujados a mano, nítidos a cualquier tamaño (estilo Material). */
+class GlyphView(context: Context, var kind: Kind) : View(context) {
+    enum class Kind { PLAY, PAUSE, PREV, NEXT, CAST }
+    var color: Int = Color.WHITE
+        set(v) { field = v; paint.color = v; stroke.color = v; invalidate() }
+    private val d = context.resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        pathEffect = android.graphics.CornerPathEffect(1.6f * d)
+    }
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 2f * d; strokeCap = Paint.Cap.ROUND
+    }
+    private val p = android.graphics.Path()
+    private val r = RectF()
+
+    fun set(k: Kind) { if (kind != k) { kind = k; invalidate() } }
+
+    override fun onDraw(canvas: Canvas) {
+        val s = min(width, height).toFloat() - paddingLeft * 2
+        val ox = (width - s) / 2f
+        val oy = (height - s) / 2f
+        fun X(f: Float) = ox + s * f
+        fun Y(f: Float) = oy + s * f
+        p.reset()
+        when (kind) {
+            Kind.PLAY -> {
+                p.moveTo(X(0.30f), Y(0.20f)); p.lineTo(X(0.82f), Y(0.50f)); p.lineTo(X(0.30f), Y(0.80f)); p.close()
+                canvas.drawPath(p, paint)
+            }
+            Kind.PAUSE -> {
+                r.set(X(0.26f), Y(0.20f), X(0.42f), Y(0.80f)); canvas.drawRoundRect(r, 1.5f * d, 1.5f * d, paint)
+                r.set(X(0.58f), Y(0.20f), X(0.74f), Y(0.80f)); canvas.drawRoundRect(r, 1.5f * d, 1.5f * d, paint)
+            }
+            Kind.PREV -> {
+                r.set(X(0.24f), Y(0.24f), X(0.34f), Y(0.76f)); canvas.drawRoundRect(r, d, d, paint)
+                p.moveTo(X(0.78f), Y(0.24f)); p.lineTo(X(0.38f), Y(0.50f)); p.lineTo(X(0.78f), Y(0.76f)); p.close()
+                stroke.strokeWidth = 2.2f * d; stroke.style = Paint.Style.STROKE
+                canvas.drawPath(p, stroke)
+            }
+            Kind.NEXT -> {
+                r.set(X(0.66f), Y(0.24f), X(0.76f), Y(0.76f)); canvas.drawRoundRect(r, d, d, paint)
+                p.moveTo(X(0.22f), Y(0.24f)); p.lineTo(X(0.62f), Y(0.50f)); p.lineTo(X(0.22f), Y(0.76f)); p.close()
+                stroke.strokeWidth = 2.2f * d; stroke.style = Paint.Style.STROKE
+                canvas.drawPath(p, stroke)
+            }
+            Kind.CAST -> {
+                stroke.strokeWidth = 1.9f * d
+                p.moveTo(X(0.14f), Y(0.36f)); p.lineTo(X(0.14f), Y(0.26f)); p.lineTo(X(0.86f), Y(0.26f))
+                p.lineTo(X(0.86f), Y(0.76f)); p.lineTo(X(0.58f), Y(0.76f))
+                canvas.drawPath(p, stroke)
+                r.set(X(0.14f) - s * 0.30f, Y(0.76f) - s * 0.30f, X(0.14f) + s * 0.30f, Y(0.76f) + s * 0.30f)
+                canvas.drawArc(r, -90f, 90f, false, stroke)
+                r.set(X(0.14f) - s * 0.17f, Y(0.76f) - s * 0.17f, X(0.14f) + s * 0.17f, Y(0.76f) + s * 0.17f)
+                canvas.drawArc(r, -90f, 90f, false, stroke)
+                canvas.drawCircle(X(0.16f), Y(0.74f), 1.8f * d, paint)
+            }
+        }
+    }
+}
+
+/** Tono pastel tomado de la portada, como hace el reproductor del sistema. */
+fun Bitmap.pastel(): Int? {
+    val base = iconColor(android.graphics.drawable.BitmapDrawable(null as android.content.res.Resources?, this)) ?: return null
+    val hsv = FloatArray(3)
+    Color.colorToHSV(base, hsv)
+    hsv[1] = 0.32f; hsv[2] = 0.97f
+    return Color.HSVToColor(hsv)
 }

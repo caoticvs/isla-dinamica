@@ -126,7 +126,10 @@ class NotifListener : NotificationListenerService() {
         val ex = n.extras
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         // La música va por el reproductor, no por la notificación
-        if (ex.containsKey(Notification.EXTRA_MEDIA_SESSION)) return
+        if (ex.containsKey(Notification.EXTRA_MEDIA_SESSION)) {
+            try { n.smallIcon?.loadDrawable(createPackageContext(pkg, 0))?.let { IslandBus.mediaIcons[pkg] = it } } catch (_: Exception) { }
+            return
+        }
 
         val title = (ex.getCharSequence(Notification.EXTRA_TITLE)
             ?: ex.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE) ?: "").toString()

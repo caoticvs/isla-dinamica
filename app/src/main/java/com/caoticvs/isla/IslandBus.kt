@@ -63,6 +63,8 @@ object IslandBus {
     /** Avisos de paso (notificaciones, carga, batería baja). */
     val transient = ArrayDeque<IslandItem>()
     var media: MediaInfo? = null
+    /** Ícono pequeño (monocromo) de la notificación de música de cada app. */
+    val mediaIcons = HashMap<String, Drawable>()
     var listenerConnected = false
 
     fun listen(l: () -> Unit) { listeners.add(l) }

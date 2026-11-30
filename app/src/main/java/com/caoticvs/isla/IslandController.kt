@@ -855,7 +855,158 @@ class IslandController(private val ctx: AccessibilityService) {
 
     // ---- Expandida
 
+    // ---- Reproductor igual al del sistema (portada de fondo, píldora de play, barra ondulada)
+
+    private fun buildMediaPlayer(s: Show, w: Int): Pair<View, (() -> Unit)?> {
+        val m0 = s.media!!
+        val H = dp(196)
+        val frame = FrameLayout(ctx)
+        val bgImg = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        val scrim = View(ctx).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(0xD9000000.toInt(), 0x99000000.toInt(), 0x80000000.toInt()))
+        }
+        frame.addView(bgImg, FrameLayout.LayoutParams(w, H))
+        frame.addView(scrim, FrameLayout.LayoutParams(w, H))
+
+        val c = col()
+        c.setPadding(dp(20), dp(16), dp(18), dp(14))
+        frame.addView(c, FrameLayout.LayoutParams(w, H))
+
+        // Fila superior: ícono de la app (izquierda) y salida de audio (derecha); el centro queda para la cámara
+        val top = row()
+        val appCircle = ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(7), dp(7), dp(7), dp(7)) }
+        val appBg = GradientDrawable().apply { shape = GradientDrawable.OVAL }
+        appCircle.background = appBg
+        top.addView(appCircle, LinearLayout.LayoutParams(dp(34), dp(34)))
+        top.addView(spacer())
+        val castBg = GradientDrawable().apply { cornerRadius = dpf(20f) }
+        val cast = GlyphView(ctx, GlyphView.Kind.CAST).apply {
+            background = castBg
+            setPadding(dp(13), dp(13), dp(13), dp(13))
+            setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); haptic(); openOutputSwitcher() }
+        }
+        top.addView(cast, LinearLayout.LayoutParams(dp(58), dp(38)))
+        c.addView(top)
+        c.addView(View(ctx), LinearLayout.LayoutParams(1, 0, 1f))
+
+        // Título, artista y botón de play
+        val mid = row()
+        val txt = col()
+        val title = tv("", 21f, Color.WHITE, bold = true).apply { typeface = Palette.font(medium = true, display = true) }
+        val artist = tv("", 16f, 0xE6FFFFFF.toInt()).apply { setPadding(0, dp(3), 0, 0); typeface = Palette.font(display = true) }
+        txt.addView(title); txt.addView(artist)
+        mid.addView(weighted(txt))
+        val playBg = GradientDrawable().apply { cornerRadius = dpf(if (m0.playing) 16f else 26f) }
+        val play = GlyphView(ctx, if (m0.playing) GlyphView.Kind.PAUSE else GlyphView.Kind.PLAY).apply {
+            background = playBg
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setOnClickListener {
+                lastTouch = SystemClock.elapsedRealtime(); haptic()
+                val mm = shown?.media ?: return@setOnClickListener
+                if (mm.playing) mm.controller.transportControls.pause() else mm.controller.transportControls.play()
+            }
+        }
+        mid.addView(play, LinearLayout.LayoutParams(dp(78), dp(54)).apply { leftMargin = dp(10) })
+        c.addView(mid)
+
+        // Fila inferior: anterior, barra ondulada, siguiente y acciones propias de la app
+        val bottom = row()
+        bottom.setPadding(0, dp(12), 0, 0)
+        fun glyphBtn(k: GlyphView.Kind, onClick: () -> Unit) = GlyphView(ctx, k).apply {
+            color = Color.WHITE
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); haptic(); onClick() }
+        }
+        bottom.addView(glyphBtn(GlyphView.Kind.PREV) { shown?.media?.controller?.transportControls?.skipToPrevious() },
+            LinearLayout.LayoutParams(dp(38), dp(38)))
+        val seek = SquigglyProgress(ctx).apply { color = Color.WHITE; playing = m0.playing }
+        var dragging = false
+        seek.onDrag = { d -> dragging = d; lastTouch = SystemClock.elapsedRealtime() }
+        seek.onSeek = { f -> shown?.media?.let { mm -> if (mm.duration > 0) mm.controller.transportControls.seekTo((mm.duration * f).toLong()) } }
+        bottom.addView(seek, LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
+        bottom.addView(glyphBtn(GlyphView.Kind.NEXT) { shown?.media?.controller?.transportControls?.skipToNext() },
+            LinearLayout.LayoutParams(dp(38), dp(38)))
+        val customBox = row()
+        bottom.addView(customBox)
+        c.addView(bottom)
+
+        var lastSig = ""
+        var lastCustom = ""
+        var wasPlaying = m0.playing
+        val upd: () -> Unit = upd@{
+            val mm = shown?.media ?: return@upd
+            // Contenido que cambia de canción a canción
+            val sig = mm.pkg + mm.title + mm.artist + (mm.art?.generationId ?: 0)
+            if (sig != lastSig) {
+                lastSig = sig
+                title.text = mm.title
+                artist.text = mm.artist
+                if (mm.art != null) bgImg.setImageBitmap(mm.art) else bgImg.setImageDrawable(ColorDrawable(pal.islandTonal))
+                val tone = mm.art?.pastel()
+                    ?: if (Build.VERSION.SDK_INT >= 31 && prefs.b(Prefs.F_MY)) pal.a1_100 else baseAccent()
+                val onTone = Palette.blend(tone, Color.BLACK, 0.88f)
+                playBg.setColor(tone); play.color = onTone
+                appBg.setColor(tone)
+                val small = IslandBus.mediaIcons[mm.pkg]
+                if (small != null) { appCircle.setImageDrawable(small.constantState?.newDrawable()?.mutate() ?: small); appCircle.setColorFilter(onTone) }
+                else { appCircle.setImageDrawable(appIcon(mm.pkg)); appCircle.clearColorFilter(); appCircle.setPadding(0, 0, 0, 0); appCircle.roundCorners(dpf(17f)) }
+                castBg.setStroke(dp(2), tone); castBg.setColor(Color.TRANSPARENT); cast.color = tone
+            }
+            // Botones propios de la app (aleatorio, me gusta, etc.)
+            val acts = mm.controller.playbackState?.customActions?.take(2) ?: emptyList()
+            val cs = acts.joinToString("|") { it.action + it.icon }
+            if (cs != lastCustom) {
+                lastCustom = cs
+                customBox.removeAllViews()
+                val res = try { ctx.packageManager.getResourcesForApplication(mm.pkg) } catch (_: Exception) { null }
+                acts.forEach { a ->
+                    val iv = ImageView(ctx).apply {
+                        try { setImageDrawable(res?.getDrawable(a.icon, null)) } catch (_: Exception) { }
+                        setColorFilter(Color.WHITE)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        setPadding(dp(8), dp(8), dp(8), dp(8))
+                        contentDescription = a.name
+                        setOnClickListener {
+                            lastTouch = SystemClock.elapsedRealtime(); haptic()
+                            shown?.media?.controller?.transportControls?.sendCustomAction(a, null)
+                        }
+                    }
+                    customBox.addView(iv, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(6) })
+                }
+            }
+            // Estado de reproducción
+            seek.playing = mm.playing
+            play.set(if (mm.playing) GlyphView.Kind.PAUSE else GlyphView.Kind.PLAY)
+            if (mm.playing != wasPlaying) {
+                wasPlaying = mm.playing
+                ValueAnimator.ofFloat(playBg.cornerRadius, dpf(if (mm.playing) 16f else 26f)).apply {
+                    duration = 350; interpolator = OvershootInterpolator(1.4f)
+                    addUpdateListener { a -> playBg.cornerRadius = a.animatedValue as Float }
+                    start()
+                }
+            }
+            if (!dragging && mm.duration > 0) seek.progress = mm.livePosition().toFloat() / mm.duration
+        }
+        upd()
+        return Pair(frame, upd)
+    }
+
+    /** Abre el selector de salida de audio del sistema (parlantes, Bluetooth, Chromecast). */
+    private fun openOutputSwitcher() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            try { if (android.media.MediaRouter2.getInstance(ctx).showSystemOutputSwitcher()) return } catch (_: Exception) { }
+        }
+        try {
+            val i = Intent("com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG")
+                .setPackage("com.android.systemui")
+                .putExtra("package_name", shown?.media?.pkg ?: "")
+            ctx.sendBroadcast(i)
+        } catch (_: Exception) { }
+    }
+
     private fun buildExpanded(s: Show, w: Int): Pair<View, (() -> Unit)?> {
+        if (s.type == ItemType.MEDIA) return buildMediaPlayer(s, w)
         val c = col()
         c.setPadding(dp(18), cameraGap() + dp(4), dp(18), dp(16))
         var upd: (() -> Unit)? = null
