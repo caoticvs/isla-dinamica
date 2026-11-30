@@ -277,6 +277,10 @@ class MainActivity : Activity() {
 
         section("2 · Posición y tamaño")
         val g = card()
+        slider(g, "Tamaño de la cámara", Prefs.CAM_SIZE, 10, 50, 22, " dp")
+        g.addView(text("Ajusta hasta que el círculo de color rodee justo el lente de la cámara. La isla deja ese espacio libre en el centro.", 12.5f, GREY).apply {
+            setPadding(0, 0, 0, dp(6))
+        })
         slider(g, "Ancho", Prefs.W, 40, 220, 96, " dp")
         slider(g, "Alto", Prefs.H, 18, 60, 32, " dp")
         slider(g, "Posición vertical", Prefs.Y, 0, 80, 8, " dp")

@@ -94,7 +94,7 @@ class IslandController(private val ctx: AccessibilityService) {
     private var timerRingSig = ""
     private val iconColors = HashMap<String, Int>()
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-        applyGeometry(); render(force = true)
+        applyGeometry(); render(force = true); updateTimerRing()
     }
     private val ticker = object : Runnable {
         override fun run() { tick(); h.postDelayed(this, 500) }
@@ -116,7 +116,7 @@ class IslandController(private val ctx: AccessibilityService) {
     private val compactW: Int
         get() {
             val user = dp(prefs.widthDp + prefs.compactExtraDp)
-            val holeW = cachedHoleW.takeIf { it > 0 } ?: dp(14)
+            val holeW = dp(prefs.i(Prefs.CAM_SIZE, 22))
             val vpad = max(dp(5), (compactH * 0.16f).toInt())
             val inner = compactH - vpad * 2
             val side = max(dp(9), (compactH * 0.32f).toInt()) + inner + dp(18)
@@ -127,8 +127,8 @@ class IslandController(private val ctx: AccessibilityService) {
 
     // ------------------------------------------------------------ anillo de la cámara
 
-    /** Contorno real del hueco de la cámara (en píxeles de pantalla) y si es redondo. */
-    private fun cameraHole(): Pair<android.graphics.RectF, Boolean>? {
+    /** Centro real de la cámara según el sistema (en píxeles de pantalla). */
+    private fun cameraCenter(): android.graphics.PointF? {
         if (Build.VERSION.SDK_INT < 30) return null
         try {
             val cut = wm.currentWindowMetrics.windowInsets.displayCutout ?: return null
@@ -138,21 +138,23 @@ class IslandController(private val ctx: AccessibilityService) {
                     val b = android.graphics.RectF()
                     @Suppress("DEPRECATION")
                     path.computeBounds(b, true)
-                    if (b.width() > 0 && b.height() > 0) {
-                        val round = abs(b.width() - b.height()) <= max(b.width(), b.height()) * 0.2f
-                        return Pair(b, round)
-                    }
+                    if (b.width() > 0) return android.graphics.PointF(b.centerX(), b.centerY())
                 }
             }
-            // Sin contorno: el rectángulo suele ir desde el borde superior; nos quedamos con la parte de abajo
             val r = cut.boundingRectTop
             if (r != null && !r.isEmpty) {
-                val size = min(r.width(), r.height()).toFloat()
-                val cx = r.exactCenterX()
-                return Pair(android.graphics.RectF(cx - size / 2, r.bottom - size, cx + size / 2, r.bottom.toFloat()), true)
+                val size = min(r.width(), r.height())
+                return android.graphics.PointF(r.exactCenterX(), r.bottom - size / 2f)
             }
         } catch (_: Exception) { }
         return null
+    }
+
+    /** Círculo del lente: centro del sistema + diámetro calibrado por el usuario. */
+    private fun cameraHole(): Pair<android.graphics.RectF, Boolean>? {
+        val c = cameraCenter() ?: return null
+        val r = dp(prefs.i(Prefs.CAM_SIZE, 22)) / 2f
+        return Pair(android.graphics.RectF(c.x - r, c.y - r, c.x + r, c.y + r), true)
     }
 
     /** Forma actual de la isla en pantalla. */
@@ -225,6 +227,7 @@ class IslandController(private val ctx: AccessibilityService) {
             tmr != null -> { kind = "timer"; key = tmr.key + tmr.chronoWhen + tmr.countDown }
             media != null -> { kind = "media"; key = media.pkg }
             dl != null -> { kind = "dl"; key = dl.key }
+            prefs.calibrate -> { kind = "cal"; key = "cal" + prefs.i(Prefs.CAM_SIZE, 22) }
             else -> {
                 if (timerRingSig.isNotEmpty()) { timerRing.stop(); timerRingSig = "" }
                 return
@@ -236,6 +239,7 @@ class IslandController(private val ctx: AccessibilityService) {
         val color = when (kind) {
             "timer" -> ORANGE
             "media" -> media?.art?.pastel() ?: baseAccent()
+            "cal" -> baseAccent()
             else -> dl?.color?.takeIf { it != 0 && luminance(it) > 0.25 } ?: baseAccent()
         }
         val sig = kind + key + color + shape.toShortString()
@@ -264,6 +268,7 @@ class IslandController(private val ctx: AccessibilityService) {
                     else mm.livePosition().toFloat() / mm.duration
                 }
             }
+            "cal" -> timerRing.progress(color) { 1f }
             else -> {
                 val k = dl!!.key
                 timerRing.progress(color) {
