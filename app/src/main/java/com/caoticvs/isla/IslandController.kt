@@ -58,6 +58,8 @@ class IslandController(private val ctx: AccessibilityService) {
     private val h = Handler(Looper.getMainLooper())
 
     private lateinit var win: FrameLayout
+    private lateinit var touch: View
+    private lateinit var tlp: WindowManager.LayoutParams
     private lateinit var root: FrameLayout
     private lateinit var lp: WindowManager.LayoutParams
     private val bg = GradientDrawable()
@@ -111,6 +113,11 @@ class IslandController(private val ctx: AccessibilityService) {
         else ctx.resources.displayMetrics.widthPixels
 
     private val wideW get() = min(screenW - dp(20), dp(430))
+    private val screenH: Int
+        get() = if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds.height()
+        else ctx.resources.displayMetrics.heightPixels
+    /** Alto fijo del lienzo de dibujo (nunca cambia mientras se anima). */
+    private val canvasH get() = min(dp(520), (screenH * 0.65f).toInt())
     private val idleW get() = dp(prefs.widthDp)
     private val idleH get() = dp(prefs.heightDp)
     /** Ancho compacto: nunca menos que la cámara + un elemento y un respiro a cada lado. */
@@ -335,7 +342,7 @@ class IslandController(private val ctx: AccessibilityService) {
         }
         win.addView(root, FrameLayout.LayoutParams(idleW, idleH, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         lp = WindowManager.LayoutParams(
-            idleW, idleH,
+            even(screenW), canvasH,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             baseFlags() or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             PixelFormat.TRANSLUCENT
@@ -348,8 +355,22 @@ class IslandController(private val ctx: AccessibilityService) {
             windowAnimations = 0
         }
         curW = idleW; curH = idleH
+        // Ventana invisible del tamaño de la isla: recibe los toques sin bloquear la barra de estado
+        touch = View(ctx)
+        tlp = WindowManager.LayoutParams(
+            idleW, idleH,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            baseFlags() or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = lp.layoutInDisplayCutoutMode
+            if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+            windowAnimations = 0
+        }
         setupGestures()
         wm.addView(win, lp)
+        wm.addView(touch, tlp)
 
         bubble = FrameLayout(ctx).apply {
             background = bubbleBg
@@ -412,6 +433,7 @@ class IslandController(private val ctx: AccessibilityService) {
         prefs.sp.unregisterOnSharedPreferenceChangeListener(prefListener)
         anim?.cancel()
         try { wm.removeView(win) } catch (_: Exception) { }
+        try { wm.removeView(touch) } catch (_: Exception) { }
         try { wm.removeView(bubble) } catch (_: Exception) { }
         try { wm.removeView(ringView) } catch (_: Exception) { }
         try { wm.removeView(timerRing) } catch (_: Exception) { }
@@ -436,7 +458,13 @@ class IslandController(private val ctx: AccessibilityService) {
         bubbleBg.setColor(prefs.color)
         lp.x = dp(prefs.xDp)
         lp.y = dp(prefs.yDp)
+        lp.width = even(screenW)
+        lp.height = canvasH
         bubbleLp.y = lp.y
+        if (::tlp.isInitialized) {
+            tlp.x = lp.x; tlp.y = lp.y
+            try { if (touch.isAttachedToWindow) wm.updateViewLayout(touch, tlp) } catch (_: Exception) { }
+        }
         if (prefs.calibrate) bg.setStroke(dp(1), baseAccent()) else bg.setStroke(0, Color.TRANSPARENT)
         safeUpdate()
     }
@@ -515,6 +543,7 @@ class IslandController(private val ctx: AccessibilityService) {
         if (hiddenNow()) {
             root.visibility = View.GONE
             setBubble(null)
+            if (mode != Mode.HIDDEN) updateTouchWindow(Mode.HIDDEN, 1, 1)
             mode = Mode.HIDDEN
             return
         }
@@ -643,7 +672,7 @@ class IslandController(private val ctx: AccessibilityService) {
                     View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
                 )
-                hh = view.measuredHeight + (if (pages().size > 1) dp(18) else 0)
+                hh = min(view.measuredHeight + (if (pages().size > 1) dp(18) else 0), canvasH - dp(4))
             }
         }
         val prevMode = mode
@@ -685,7 +714,7 @@ class IslandController(private val ctx: AccessibilityService) {
                     view.alpha = 0f
                     view.translationY = -dpf(10f)
                     view.animate().alpha(1f).translationY(0f)
-                        .setStartDelay((dur * 0.4f).toLong()).setDuration((dur * 0.6f).toLong())
+                        .setStartDelay((dur * 0.12f).toLong()).setDuration((dur * 0.7f).toLong())
                         .setInterpolator(emphasized).start()
                 }
                 // Isla compacta: los elementos entran desde cada extremo con un pequeño rebote
@@ -716,14 +745,17 @@ class IslandController(private val ctx: AccessibilityService) {
         updateTimerRing()
 
         // Toques: la isla en reposo deja pasar los toques
+        // El lienzo solo recibe toques cuando la isla está abierta (botones, barra, responder)
         var flags = baseFlags()
-        if (newMode == Mode.IDLE && !prefs.b(Prefs.F_TAP_SHADE)) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        if (newMode == Mode.EXPANDED) flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        flags = if (newMode == Mode.EXPANDED) flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+            else flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         if (newMode == Mode.IDLE && prefs.b(Prefs.HIDE_IDLE, false) && !prefs.calibrate) {
             root.alpha = 0f
         } else root.animate().alpha(1f).setDuration(120).start()
         focusable = false
         lp.flags = flags
+        safeUpdate()
+        updateTouchWindow(newMode, even(w), hh)
 
         animateTo(w, hh, radiusFor(w, hh, wide))
     }
@@ -736,17 +768,26 @@ class IslandController(private val ctx: AccessibilityService) {
         root.layoutParams = p
     }
 
+    /** La ventana táctil copia la forma final de la isla; invisible, así que no hay saltos. */
+    private fun updateTouchWindow(m: Mode, w: Int, h: Int) {
+        if (!::tlp.isInitialized) return
+        val touchable = when (m) {
+            Mode.EXPANDED, Mode.HIDDEN -> false
+            Mode.IDLE -> prefs.b(Prefs.F_TAP_SHADE)
+            else -> true
+        }
+        tlp.flags = if (touchable) baseFlags() else baseFlags() or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        tlp.width = max(1, w); tlp.height = max(1, h)
+        tlp.x = lp.x; tlp.y = lp.y
+        try { if (touch.isAttachedToWindow) wm.updateViewLayout(touch, tlp) } catch (_: Exception) { }
+    }
+
     private fun animateTo(w0: Int, hh: Int, r: Float) {
         anim?.cancel()
         val w = even(w0)
         val sw = curW; val sh = curH; val sr = curR
         val bounce = prefs.bounce
-        // 1) La ventana se abre una sola vez al tamaño mayor (con margen para el rebote)
-        val margin = if (bounce > 0) dp(10) else 0
-        lp.width = even(max(sw, w) + margin * 2)
-        lp.height = max(sh, hh) + margin
-        safeUpdate()
-        // 2) La isla crece/encoge por dentro, cuadro a cuadro, sin mover la ventana
+        // El lienzo no cambia: solo la isla crece o se encoge por dentro, anclada arriba al centro
         anim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = prefs.animMs.toLong()
             interpolator = if (bounce <= 0) android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
@@ -759,18 +800,6 @@ class IslandController(private val ctx: AccessibilityService) {
                 bg.cornerRadius = curR
                 setIslandSize(curW, curH)
             }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                var cancelled = false
-                override fun onAnimationCancel(animation: android.animation.Animator) { cancelled = true }
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    if (cancelled) return
-                    // 3) Al final la ventana se ajusta a la isla (deja pasar los toques de alrededor)
-                    curW = w; curH = hh; curR = r
-                    setIslandSize(w, hh)
-                    lp.width = w; lp.height = hh
-                    safeUpdate()
-                }
-            })
             start()
         }
     }
@@ -984,8 +1013,16 @@ class IslandController(private val ctx: AccessibilityService) {
                 return false
             }
         })
+        // Lienzo abierto: tocar fuera de la tarjeta la cierra
         win.setOnTouchListener { _, ev ->
-            if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE && mode == Mode.EXPANDED) { collapse(); true } else false
+            if (mode == Mode.EXPANDED && (ev.actionMasked == MotionEvent.ACTION_OUTSIDE || ev.actionMasked == MotionEvent.ACTION_DOWN)) {
+                collapse(); true
+            } else false
+        }
+        // Isla compacta / reposo: los gestos llegan por la ventana táctil
+        touch.setOnTouchListener { _, ev ->
+            lastTouch = SystemClock.elapsedRealtime()
+            gd.onTouchEvent(ev)
         }
         root.setOnTouchListener { _, ev ->
             if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
