@@ -1,0 +1,988 @@
+package com.caoticvs.isla
+
+import android.accessibilityservice.AccessibilityService
+import android.animation.ValueAnimator
+import android.app.ActivityOptions
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.RemoteInput
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.GestureDetector
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.view.animation.OvershootInterpolator
+import android.widget.Chronometer
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.SeekBar
+import android.widget.TextView
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/** Dibuja y anima la isla. */
+class IslandController(private val ctx: AccessibilityService) {
+
+    private enum class Mode { HIDDEN, IDLE, COMPACT, PEEK, EXPANDED }
+
+    /** Lo que se está mostrando: un aviso/actividad o la música. */
+    private data class Show(val key: String, val type: ItemType, val item: IslandItem?, val media: MediaInfo?)
+
+    private val wm = ctx.getSystemService(WindowManager::class.java)
+    private val prefs = Prefs(ctx)
+    private val h = Handler(Looper.getMainLooper())
+
+    private lateinit var root: FrameLayout
+    private lateinit var lp: WindowManager.LayoutParams
+    private val bg = GradientDrawable()
+    private lateinit var bubble: FrameLayout
+    private lateinit var bubbleLp: WindowManager.LayoutParams
+    private val bubbleBg = GradientDrawable()
+    private var bubbleShown = false
+    private var bubbleKey: String? = null
+
+    private var mode = Mode.HIDDEN
+    private var shownKey: String? = null
+    private var shown: Show? = null
+    private var content: View? = null
+    private var updater: (() -> Unit)? = null
+    private var anim: ValueAnimator? = null
+    private var curW = 0
+    private var curH = 0
+    private var curR = 0f
+
+    private var transientKey: String? = null
+    private var transientDeadline = 0L
+    private var lastTouch = 0L
+    private var pinnedKey: String? = null
+    private val dismissed = HashSet<String>()
+    private var lastPlayingAt = 0L
+    private var landscape = false
+    private var focusable = false
+    private var replyField: EditText? = null
+
+    private val busListener: () -> Unit = { render() }
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        applyGeometry(); render(force = true)
+    }
+    private val ticker = object : Runnable {
+        override fun run() { tick(); h.postDelayed(this, 500) }
+    }
+
+    // ------------------------------------------------------------ util
+
+    private val density get() = ctx.resources.displayMetrics.density
+    private fun dp(v: Int): Int = (v * density + 0.5f).toInt()
+    private fun dpf(v: Float): Float = v * density
+    private val screenW: Int
+        get() = if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds.width()
+        else ctx.resources.displayMetrics.widthPixels
+
+    private val wideW get() = min(screenW - dp(20), dp(430))
+    private val idleW get() = dp(prefs.widthDp)
+    private val idleH get() = dp(prefs.heightDp)
+    private val compactW get() = min(dp(prefs.widthDp + prefs.compactExtraDp), wideW)
+    private val compactH get() = max(idleH, dp(28))
+
+    private fun radiusFor(w: Int, hh: Int, wide: Boolean): Float {
+        val maxR = min(w, hh) / 2f
+        val base = if (wide) min(dpf(30f), maxR) else maxR
+        return base * prefs.roundPct / 100f
+    }
+
+    private fun haptic() {
+        if (!prefs.b(Prefs.F_HAPTIC)) return
+        try {
+            @Suppress("DEPRECATION")
+            val v = ctx.getSystemService(android.content.Context.VIBRATOR_SERVICE) as Vibrator
+            v.vibrate(VibrationEffect.createOneShot(18, 120))
+        } catch (_: Exception) { }
+    }
+
+    // ------------------------------------------------------------ ciclo de vida
+
+    fun start() {
+        landscape = ctx.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        bg.setColor(prefs.color)
+        root = FrameLayout(ctx).apply {
+            background = bg
+            clipToOutline = true
+            clipChildren = true
+        }
+        lp = WindowManager.LayoutParams(
+            idleW, idleH,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            baseFlags() or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode =
+                if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+            windowAnimations = 0
+        }
+        curW = idleW; curH = idleH
+        setupGestures()
+        wm.addView(root, lp)
+
+        bubble = FrameLayout(ctx).apply {
+            background = bubbleBg
+            clipToOutline = true
+            visibility = View.GONE
+        }
+        bubbleLp = WindowManager.LayoutParams(
+            compactH, compactH,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            baseFlags(),
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = lp.layoutInDisplayCutoutMode
+            if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+        }
+        bubble.setOnClickListener {
+            pinnedKey = bubbleKey
+            haptic()
+            render(force = true)
+        }
+        wm.addView(bubble, bubbleLp)
+
+        applyGeometry()
+        IslandBus.listen(busListener)
+        prefs.sp.registerOnSharedPreferenceChangeListener(prefListener)
+        h.post(ticker)
+        render(force = true)
+    }
+
+    fun stop() {
+        h.removeCallbacksAndMessages(null)
+        IslandBus.unlisten(busListener)
+        prefs.sp.unregisterOnSharedPreferenceChangeListener(prefListener)
+        anim?.cancel()
+        try { wm.removeView(root) } catch (_: Exception) { }
+        try { wm.removeView(bubble) } catch (_: Exception) { }
+    }
+
+    fun onConfigChanged(c: Configuration) {
+        landscape = c.orientation == Configuration.ORIENTATION_LANDSCAPE
+        applyGeometry()
+        render(force = true)
+    }
+
+    private fun baseFlags(): Int =
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+
+    private fun applyGeometry() {
+        bg.setColor(prefs.color)
+        bubbleBg.setColor(prefs.color)
+        lp.x = dp(prefs.xDp)
+        lp.y = dp(prefs.yDp)
+        bubbleLp.y = lp.y
+        if (prefs.calibrate) bg.setStroke(dp(1), prefs.accent) else bg.setStroke(0, Color.TRANSPARENT)
+        safeUpdate()
+    }
+
+    private fun safeUpdate() {
+        try { if (root.isAttachedToWindow) wm.updateViewLayout(root, lp) } catch (_: Exception) { }
+    }
+
+    // ------------------------------------------------------------ decidir qué mostrar
+
+    private fun candidates(): List<Show> {
+        val out = ArrayList<Show>()
+        IslandBus.ongoing.values.filter { it.type == ItemType.CALL }.forEach { out.add(Show(it.key, it.type, it, null)) }
+        IslandBus.ongoing.values.filter { it.type == ItemType.TIMER }.forEach { out.add(Show(it.key, it.type, it, null)) }
+        val m = IslandBus.media
+        if (m != null && prefs.b(Prefs.F_MEDIA)) {
+            if (m.playing) lastPlayingAt = SystemClock.elapsedRealtime()
+            val recent = m.playing || SystemClock.elapsedRealtime() - lastPlayingAt < 120_000 ||
+                    (mode == Mode.EXPANDED && shown?.type == ItemType.MEDIA)
+            val key = "media:" + m.pkg
+            if (recent && key !in dismissed) out.add(Show(key, ItemType.MEDIA, null, m))
+        }
+        IslandBus.ongoing.values.filter { it.type == ItemType.PROGRESS }.forEach { out.add(Show(it.key, it.type, it, null)) }
+        out.removeAll { it.key in dismissed }
+        val p = pinnedKey
+        if (p != null) {
+            val idx = out.indexOfFirst { it.key == p }
+            if (idx > 0) out.add(0, out.removeAt(idx)) else if (idx < 0) pinnedKey = null
+        }
+        return out
+    }
+
+    private fun hiddenNow(): Boolean {
+        if (!prefs.enabled) return true
+        if (landscape && prefs.b(Prefs.HIDE_LANDSCAPE)) return true
+        if (!prefs.b(Prefs.SHOW_LOCK)) {
+            val km = ctx.getSystemService(KeyguardManager::class.java)
+            if (km?.isKeyguardLocked == true) return true
+        }
+        return false
+    }
+
+    private fun render(force: Boolean = false) {
+        if (!::root.isInitialized) return
+        if (hiddenNow()) {
+            root.visibility = View.GONE
+            setBubble(null)
+            mode = Mode.HIDDEN
+            return
+        }
+        root.visibility = View.VISIBLE
+
+        // El aviso de paso que toca mostrar
+        val t = IslandBus.transient.firstOrNull()
+        if (t != null && transientKey != t.key) {
+            transientKey = t.key
+            transientDeadline = SystemClock.elapsedRealtime() +
+                    if (t.type == ItemType.NOTIFICATION) prefs.notifSecs * 1000L else 3000L
+        }
+        if (t == null) transientKey = null
+
+        val list = candidates()
+        val primary: Show? = if (t != null) Show(t.key, t.type, t, null) else list.firstOrNull()
+
+        // Si está expandida, mantenerla mientras exista su contenido
+        if (mode == Mode.EXPANDED) {
+            val still = shownKey?.let { k ->
+                if (k == primary?.key) primary
+                else list.firstOrNull { it.key == k }
+                    ?: IslandBus.transient.firstOrNull { it.key == k }?.let { Show(it.key, it.type, it, null) }
+            }
+            if (still != null) {
+                shown = still
+                updater?.invoke()
+                setBubble(null)
+                return
+            }
+        }
+
+        val targetMode = when {
+            primary == null -> Mode.IDLE
+            primary.type == ItemType.NOTIFICATION -> Mode.PEEK
+            else -> Mode.COMPACT
+        }
+
+        val secondary = if (prefs.b(Prefs.F_DUAL) && targetMode == Mode.COMPACT)
+            list.firstOrNull { it.key != primary?.key } else null
+
+        if (!force && targetMode == mode && primary?.key == shownKey && primary?.signature() == shown?.signature()) {
+            shown = primary
+            updater?.invoke()
+            setBubble(secondary)
+            return
+        }
+        shown = primary
+        shownKey = primary?.key
+        switchTo(targetMode, primary)
+        setBubble(secondary)
+    }
+
+    private fun Show.signature(): String = when {
+        media != null -> media.pkg + media.title + media.artist + (media.art?.generationId ?: 0)
+        item != null -> item.type.name + item.title + item.incoming + item.showChrono + item.chronoWhen
+        else -> key
+    }
+
+    private fun tick() {
+        if (!::root.isInitialized) return
+        val now = SystemClock.elapsedRealtime()
+        val tk = transientKey
+        if (tk != null && now > transientDeadline && !(mode == Mode.EXPANDED && shownKey == tk)) {
+            IslandBus.transient.removeAll { it.key == tk }
+            transientKey = null
+            render()
+            return
+        }
+        if (mode == Mode.EXPANDED) {
+            val typing = replyField?.text?.isNotEmpty() == true
+            if (!typing && now - lastTouch > 12_000) { collapse(); return }
+        }
+        // Música pausada que caducó, bloqueo, etc.
+        render()
+    }
+
+    // ------------------------------------------------------------ cambio de estado y animación
+
+    private fun switchTo(newMode: Mode, s: Show?) {
+        val wide = newMode == Mode.PEEK || newMode == Mode.EXPANDED
+        val w: Int
+        val hh: Int
+        var view: View? = null
+        var upd: (() -> Unit)? = null
+        replyField = null
+        when (newMode) {
+            Mode.IDLE, Mode.HIDDEN -> {
+                w = idleW; hh = idleH
+            }
+            Mode.COMPACT -> {
+                w = compactW; hh = compactH
+                val r = buildCompact(s!!, w, hh); view = r.first; upd = r.second
+            }
+            Mode.PEEK -> {
+                w = wideW; hh = dp(72)
+                view = buildPeek(s!!.item!!, w, hh); upd = null
+            }
+            Mode.EXPANDED -> {
+                w = wideW
+                val r = buildExpanded(s!!, w)
+                view = r.first; upd = r.second
+                view.measure(
+                    View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                )
+                hh = view.measuredHeight
+            }
+        }
+        mode = newMode
+        updater = upd
+
+        // Contenido nuevo
+        content?.let { old ->
+            old.animate().alpha(0f).setDuration(90).withEndAction { root.removeView(old) }.start()
+        }
+        content = view
+        if (view != null) {
+            view.alpha = 0f
+            root.addView(view, FrameLayout.LayoutParams(w, hh, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            view.animate().alpha(1f).setStartDelay((prefs.animMs * 0.35f).toLong()).setDuration(160).start()
+        }
+
+        // Toques: la isla en reposo deja pasar los toques
+        var flags = baseFlags()
+        if (newMode == Mode.IDLE) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        if (newMode == Mode.EXPANDED) flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        if (newMode == Mode.IDLE && prefs.b(Prefs.HIDE_IDLE, false) && !prefs.calibrate) {
+            root.alpha = 0f
+        } else root.animate().alpha(1f).setDuration(120).start()
+        focusable = false
+        lp.flags = flags
+
+        animateTo(w, hh, radiusFor(w, hh, wide))
+    }
+
+    private fun animateTo(w: Int, hh: Int, r: Float) {
+        anim?.cancel()
+        val sw = curW; val sh = curH; val sr = curR
+        val tension = prefs.bounce / 20f
+        anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = prefs.animMs.toLong()
+            interpolator = OvershootInterpolator(tension)
+            addUpdateListener { a ->
+                val f = a.animatedValue as Float
+                curW = max(1, (sw + (w - sw) * f).toInt())
+                curH = max(1, (sh + (hh - sh) * f).toInt())
+                curR = max(0f, sr + (r - sr) * f)
+                lp.width = curW
+                lp.height = curH
+                bg.cornerRadius = curR
+                safeUpdate()
+            }
+            start()
+        }
+    }
+
+    private fun expand() {
+        val s = shown ?: return
+        lastTouch = SystemClock.elapsedRealtime()
+        haptic()
+        switchTo(Mode.EXPANDED, s)
+        setBubble(null)
+    }
+
+    private fun collapse() {
+        replyField?.let { hideKeyboard(it) }
+        replyField = null
+        val k = shownKey
+        if (k != null && IslandBus.transient.any { it.key == k }) {
+            IslandBus.transient.removeAll { it.key == k }
+            transientKey = null
+        }
+        mode = Mode.HIDDEN // fuerza recalcular
+        shownKey = null
+        render(force = true)
+    }
+
+    private fun dismissCurrent() {
+        val k = shownKey ?: return
+        if (IslandBus.transient.any { it.key == k }) {
+            IslandBus.transient.removeAll { it.key == k }
+            transientKey = null
+        } else {
+            dismissed.add(k)
+            h.postDelayed({ dismissed.remove(k) }, 10 * 60_000L)
+        }
+        haptic()
+        mode = Mode.HIDDEN
+        shownKey = null
+        render(force = true)
+    }
+
+    private fun setBubble(s: Show?) {
+        if (!::bubble.isInitialized) return
+        if (s == null) {
+            if (bubbleShown) {
+                bubble.animate().scaleX(0f).scaleY(0f).setDuration(150).withEndAction { bubble.visibility = View.GONE }.start()
+                bubbleShown = false
+            }
+            bubbleKey = null
+            return
+        }
+        val size = compactH
+        if (bubbleKey != s.key) {
+            bubble.removeAllViews()
+            val iv = ImageView(ctx)
+            iv.scaleType = ImageView.ScaleType.CENTER_CROP
+            val pad = dp(5)
+            when {
+                s.media?.art != null -> { iv.setImageBitmap(s.media.art); iv.roundCorners(size / 2f) }
+                s.media != null -> { iv.setImageDrawable(appIcon(s.media.pkg)); iv.setPadding(pad, pad, pad, pad) }
+                s.type == ItemType.CALL -> { iv.setImageResource(android.R.drawable.sym_action_call); iv.setColorFilter(GREEN); iv.setPadding(pad, pad, pad, pad) }
+                else -> { iv.setImageDrawable(s.item?.icon); iv.setPadding(pad, pad, pad, pad) }
+            }
+            bubble.addView(iv, FrameLayout.LayoutParams(size, size))
+            bubbleKey = s.key
+        }
+        bubbleLp.width = size
+        bubbleLp.height = size
+        bubbleLp.x = lp.x + compactW / 2 + dp(6) + size / 2
+        bubbleLp.y = lp.y
+        bubbleBg.cornerRadius = size / 2f * prefs.roundPct / 100f
+        try { wm.updateViewLayout(bubble, bubbleLp) } catch (_: Exception) { }
+        if (!bubbleShown) {
+            bubble.visibility = View.VISIBLE
+            bubble.scaleX = 0f; bubble.scaleY = 0f
+            bubble.animate().scaleX(1f).scaleY(1f).setStartDelay(prefs.animMs / 2L)
+                .setInterpolator(OvershootInterpolator(2f)).setDuration(260).start()
+            bubbleShown = true
+        }
+    }
+
+    // ------------------------------------------------------------ gestos
+
+    private fun setupGestures() {
+        val gd = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                lastTouch = SystemClock.elapsedRealtime()
+                when (mode) {
+                    Mode.COMPACT, Mode.PEEK -> expand()
+                    Mode.EXPANDED -> { openCurrent(); collapse() }
+                    else -> {}
+                }
+                return true
+            }
+
+            override fun onLongPress(e: MotionEvent) {
+                if (mode == Mode.COMPACT || mode == Mode.PEEK || mode == Mode.EXPANDED) {
+                    haptic(); openCurrent(); collapse()
+                }
+            }
+
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+                lastTouch = SystemClock.elapsedRealtime()
+                if (abs(vy) > abs(vx)) {
+                    if (vy < -600) {
+                        if (mode == Mode.EXPANDED) collapse() else dismissCurrent()
+                        return true
+                    }
+                    if (vy > 600 && (mode == Mode.COMPACT || mode == Mode.PEEK)) { expand(); return true }
+                } else if (mode == Mode.COMPACT && shown?.media != null && abs(vx) > 600) {
+                    val tc = shown!!.media!!.controller.transportControls
+                    if (vx < 0) tc.skipToNext() else tc.skipToPrevious()
+                    haptic()
+                    return true
+                }
+                return false
+            }
+        })
+        root.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                if (mode == Mode.EXPANDED) collapse()
+                true
+            } else {
+                lastTouch = SystemClock.elapsedRealtime()
+                gd.onTouchEvent(ev)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ acciones
+
+    private fun sendPI(pi: PendingIntent?, fill: Intent? = null): Boolean {
+        if (pi == null) return false
+        return try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                val o = ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+                pi.send(ctx, 0, fill, null, null, null, o.toBundle())
+            } else pi.send(ctx, 0, fill)
+            true
+        } catch (_: Exception) { false }
+    }
+
+    private fun openCurrent() {
+        val s = shown ?: return
+        if (s.media != null) {
+            val pi = s.media.controller.sessionActivity
+            if (!sendPI(pi)) launchApp(s.media.pkg)
+            return
+        }
+        val it = s.item ?: return
+        if (it.pkg == ctx.packageName) return
+        if (!sendPI(it.contentIntent)) launchApp(it.pkg)
+    }
+
+    private fun launchApp(pkg: String) {
+        try {
+            val i = ctx.packageManager.getLaunchIntentForPackage(pkg) ?: return
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(i)
+        } catch (_: Exception) { }
+    }
+
+    private fun sendReply(action: Notification.Action, text: String) {
+        val inputs = action.remoteInputs ?: return
+        val intent = Intent()
+        val b = Bundle()
+        for (ri in inputs) b.putCharSequence(ri.resultKey, text)
+        RemoteInput.addResultsToIntent(inputs, intent, b)
+        sendPI(action.actionIntent, intent)
+    }
+
+    private fun setFocusable(on: Boolean) {
+        if (focusable == on) return
+        focusable = on
+        lp.flags = if (on) lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        else lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        safeUpdate()
+    }
+
+    private fun hideKeyboard(v: View) {
+        try { ctx.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(v.windowToken, 0) } catch (_: Exception) { }
+        setFocusable(false)
+    }
+
+    // ------------------------------------------------------------ piezas de interfaz
+
+    private fun tv(text: CharSequence, sp: Float, color: Int, bold: Boolean = false, lines: Int = 1): TextView =
+        TextView(ctx).apply {
+            this.text = text
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+            setTextColor(color)
+            if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            maxLines = lines
+            ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
+        }
+
+    private fun appIcon(pkg: String): Drawable? = try { ctx.packageManager.getApplicationIcon(pkg) } catch (_: Exception) { null }
+
+    private fun img(d: Drawable?, size: Int, radius: Float = size / 2f): ImageView = ImageView(ctx).apply {
+        setImageDrawable(d ?: ColorDrawable(0xFF333333.toInt()))
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        layoutParams = LinearLayout.LayoutParams(size, size)
+        roundCorners(radius)
+    }
+
+    private fun chrono(item: IslandItem, sp: Float, color: Int): Chronometer = Chronometer(ctx).apply {
+        base = SystemClock.elapsedRealtime() + (item.chronoWhen - System.currentTimeMillis())
+        if (Build.VERSION.SDK_INT >= 24) isCountDown = item.countDown
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+        setTextColor(color)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        includeFontPadding = false
+        start()
+    }
+
+    private fun row(): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+
+    private fun col(): LinearLayout = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+
+    private fun spacer(): View = View(ctx).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
+
+    private fun weighted(v: View, lm: Int = 0): View {
+        v.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = lm }
+        return v
+    }
+
+    private fun pill(text: String, color: Int, textColor: Int = Color.WHITE, onClick: () -> Unit): TextView =
+        tv(text, 14f, textColor, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = GradientDrawable().apply { setColor(color); cornerRadius = dpf(22f) }
+            setOnClickListener { onClick() }
+        }
+
+    private fun fmt(ms: Long): String {
+        val s = (ms / 1000).coerceAtLeast(0)
+        return "%d:%02d".format(s / 60, s % 60)
+    }
+
+    private fun accentFor(s: Show): Int = when (s.type) {
+        ItemType.CALL -> GREEN
+        ItemType.TIMER -> ORANGE
+        ItemType.CHARGING -> GREEN
+        ItemType.LOWBAT -> RED
+        ItemType.MEDIA -> if (prefs.b(Prefs.F_ART_COLOR) && s.media?.art != null) s.media.art.vividColor() else prefs.accent
+        else -> prefs.accent
+    }
+
+    // ---- Compacta: icono a la izquierda, dato a la derecha
+
+    private fun buildCompact(s: Show, w: Int, hh: Int): Pair<View, (() -> Unit)?> {
+        val r = row()
+        val inner = hh - dp(8)
+        r.setPadding(dp(5), dp(4), dp(10), dp(4))
+        val accent = accentFor(s)
+        var upd: (() -> Unit)? = null
+        when (s.type) {
+            ItemType.MEDIA -> {
+                val m = s.media!!
+                val art = img(m.art?.let { android.graphics.drawable.BitmapDrawable(ctx.resources, it) } ?: appIcon(m.pkg), inner, inner / 2f * 0.6f)
+                val wave = WaveView(ctx).apply { color = accent; playing = m.playing }
+                r.addView(art); r.addView(spacer())
+                r.addView(wave, LinearLayout.LayoutParams(dp(22), (inner * 0.8f).toInt()))
+                upd = { shown?.media?.let { wave.playing = it.playing } }
+            }
+            ItemType.CALL -> {
+                val it = s.item!!
+                val ic = ImageView(ctx).apply { setImageResource(android.R.drawable.sym_action_call); setColorFilter(GREEN) }
+                r.addView(ic, LinearLayout.LayoutParams(inner, inner))
+                r.addView(spacer())
+                if (it.showChrono) r.addView(chrono(it, 13f, GREEN))
+                else r.addView(tv("Entrante", 13f, GREEN, bold = true).apply {
+                    animate().alpha(0.35f).setDuration(700).withEndAction {
+                        animate().alpha(1f).setDuration(700).start()
+                    }.start()
+                })
+            }
+            ItemType.TIMER -> {
+                val it = s.item!!
+                r.addView(img(it.icon, inner))
+                r.addView(spacer())
+                r.addView(chrono(it, 13f, ORANGE))
+            }
+            ItemType.PROGRESS -> {
+                r.addView(img(s.item!!.icon, inner))
+                r.addView(spacer())
+                val t = tv("", 13f, accent, bold = true)
+                r.addView(t)
+                upd = {
+                    val c = IslandBus.ongoing[s.key] ?: s.item
+                    t.text = if (c.progress < 0 || c.progressMax <= 0) "···" else "${c.progress * 100 / c.progressMax}%"
+                }
+                upd()
+            }
+            ItemType.CHARGING, ItemType.LOWBAT -> {
+                val it = s.item!!
+                r.addView(tv(if (s.type == ItemType.CHARGING) "⚡" else "!", 15f, accent, bold = true).apply {
+                    gravity = Gravity.CENTER; minWidth = inner
+                })
+                r.addView(tv(if (s.type == ItemType.CHARGING) "Cargando" else "Batería baja", 12f, 0xFFBBBBBB.toInt()).apply {
+                    setPadding(dp(4), 0, 0, 0)
+                })
+                r.addView(spacer())
+                r.addView(tv("${it.level}%", 13f, accent, bold = true))
+            }
+            ItemType.NOTIFICATION -> {
+                r.addView(img(s.item!!.largeIcon ?: s.item.icon, inner))
+                r.addView(spacer())
+            }
+        }
+        return Pair(r, upd)
+    }
+
+    // ---- Vistazo: notificación entrante
+
+    private fun buildPeek(it: IslandItem, w: Int, hh: Int): View {
+        val r = row()
+        r.setPadding(dp(12), dp(10), dp(16), dp(10))
+        r.addView(img(it.largeIcon ?: it.icon, dp(46)))
+        val c = col()
+        c.addView(tv(it.title.ifEmpty { it.appName }, 15f, Color.WHITE, bold = true))
+        c.addView(tv(it.text, 13.5f, 0xFFB5B5B8.toInt(), lines = 1).apply { setPadding(0, dp(3), 0, 0) })
+        r.addView(weighted(c, dp(12)))
+        if (it.largeIcon != null && it.icon != null) {
+            r.addView(img(it.icon, dp(20), dpf(5f)).apply {
+                (layoutParams as LinearLayout.LayoutParams).leftMargin = dp(8)
+            })
+        }
+        return r
+    }
+
+    // ---- Expandida
+
+    private fun buildExpanded(s: Show, w: Int): Pair<View, (() -> Unit)?> {
+        val c = col()
+        c.setPadding(dp(18), dp(16), dp(18), dp(16))
+        var upd: (() -> Unit)? = null
+        val grey = 0xFFB5B5B8.toInt()
+        val accent = accentFor(s)
+        val btnBg = 0xFF2C2C2E.toInt()
+
+        fun actionsRow(item: IslandItem, colorize: Boolean) {
+            val acts = item.actions.filter { a -> a != item.replyAction && a.actionIntent != null }.take(3)
+            if (acts.isEmpty()) return
+            val ar = row()
+            ar.setPadding(0, dp(14), 0, 0)
+            acts.forEachIndexed { i, a ->
+                val label = a.title?.toString() ?: ""
+                val low = label.lowercase()
+                val color = when {
+                    !colorize -> btnBg
+                    listOf("rechaz", "declin", "colg", "hang", "finaliz", "end", "cortar").any { low.contains(it) } -> RED
+                    listOf("respond", "contest", "answer", "acept", "accept").any { low.contains(it) } -> GREEN
+                    else -> btnBg
+                }
+                val p = pill(label, color) {
+                    lastTouch = SystemClock.elapsedRealtime()
+                    sendPI(a.actionIntent); haptic(); collapse()
+                }
+                p.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (i > 0) leftMargin = dp(8)
+                }
+                ar.addView(p)
+            }
+            c.addView(ar)
+        }
+
+        when (s.type) {
+            ItemType.NOTIFICATION -> {
+                val it = s.item!!
+                val head = row()
+                head.addView(img(it.icon, dp(18), dpf(5f)))
+                head.addView(tv(it.appName, 12.5f, grey).apply { setPadding(dp(8), 0, 0, 0) })
+                c.addView(head)
+                val body = row()
+                body.setPadding(0, dp(12), 0, 0)
+                body.gravity = Gravity.TOP
+                if (it.largeIcon != null) body.addView(img(it.largeIcon, dp(46)))
+                val txt = col()
+                txt.addView(tv(it.title, 16f, Color.WHITE, bold = true, lines = 2))
+                txt.addView(tv(it.text, 14f, grey, lines = 6).apply { setPadding(0, dp(4), 0, 0) })
+                body.addView(weighted(txt, if (it.largeIcon != null) dp(12) else 0))
+                c.addView(body)
+                actionsRow(it, false)
+                val ra = it.replyAction
+                if (ra != null) {
+                    val rr = row()
+                    rr.setPadding(0, dp(12), 0, 0)
+                    val et = EditText(ctx).apply {
+                        hint = "Responder…"
+                        setHintTextColor(0xFF77777A.toInt())
+                        setTextColor(Color.WHITE)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                        background = GradientDrawable().apply { setColor(btnBg); cornerRadius = dpf(22f) }
+                        setPadding(dp(16), dp(10), dp(16), dp(10))
+                        maxLines = 3
+                        imeOptions = EditorInfo.IME_ACTION_SEND
+                        inputType = EditorInfo.TYPE_CLASS_TEXT or EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES or EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE
+                    }
+                    val send = {
+                        val msg = et.text.toString().trim()
+                        if (msg.isNotEmpty()) {
+                            sendReply(ra, msg); haptic()
+                            hideKeyboard(et); collapse()
+                        }
+                    }
+                    et.setOnTouchListener { v, ev ->
+                        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                            lastTouch = SystemClock.elapsedRealtime()
+                            setFocusable(true)
+                            v.post {
+                                v.requestFocus()
+                                ctx.getSystemService(InputMethodManager::class.java).showSoftInput(v, 0)
+                            }
+                        }
+                        false
+                    }
+                    et.setOnEditorActionListener { _, id, _ ->
+                        if (id == EditorInfo.IME_ACTION_SEND) { send(); true } else false
+                    }
+                    rr.addView(weighted(et))
+                    rr.addView(pill("Enviar", accent, Color.BLACK) { send() }.apply {
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) }
+                    })
+                    c.addView(rr)
+                    replyField = et
+                }
+            }
+
+            ItemType.MEDIA -> {
+                val m = s.media!!
+                val top = row()
+                val artD = m.art?.let { android.graphics.drawable.BitmapDrawable(ctx.resources, it) } ?: appIcon(m.pkg)
+                top.addView(img(artD, dp(62), dpf(14f)))
+                val txt = col()
+                txt.addView(tv(m.title, 16f, Color.WHITE, bold = true))
+                txt.addView(tv(m.artist, 14f, grey).apply { setPadding(0, dp(3), 0, 0) })
+                top.addView(weighted(txt, dp(14)))
+                val wave = WaveView(ctx).apply { color = accent; playing = m.playing }
+                top.addView(wave, LinearLayout.LayoutParams(dp(26), dp(22)))
+                c.addView(top)
+
+                val seek = SeekBar(ctx).apply {
+                    max = 1000
+                    progressTintList = android.content.res.ColorStateList.valueOf(accent)
+                    thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+                    progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0xFF555555.toInt())
+                    setPadding(dp(4), 0, dp(4), 0)
+                }
+                var dragging = false
+                seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {}
+                    override fun onStartTrackingTouch(sb: SeekBar) { dragging = true; lastTouch = SystemClock.elapsedRealtime() }
+                    override fun onStopTrackingTouch(sb: SeekBar) {
+                        dragging = false
+                        val mm = shown?.media ?: return
+                        if (mm.duration > 0) mm.controller.transportControls.seekTo(mm.duration * sb.progress / 1000)
+                    }
+                })
+                val seekWrap = col()
+                seekWrap.setPadding(0, dp(16), 0, 0)
+                seekWrap.addView(seek, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(24)))
+                val times = row()
+                val tPos = tv("0:00", 11.5f, grey)
+                val tDur = tv("0:00", 11.5f, grey)
+                times.addView(tPos); times.addView(spacer()); times.addView(tDur)
+                seekWrap.addView(times)
+                c.addView(seekWrap)
+
+                val ctrl = row()
+                ctrl.gravity = Gravity.CENTER
+                ctrl.setPadding(0, dp(10), 0, 0)
+                fun ctl(res: Int, size: Int, onClick: () -> Unit): ImageView = ImageView(ctx).apply {
+                    setImageResource(res)
+                    setColorFilter(Color.WHITE)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(size, size).apply { leftMargin = dp(18); rightMargin = dp(18) }
+                    setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); haptic(); onClick() }
+                }
+                val prev = ctl(android.R.drawable.ic_media_previous, dp(48)) { shown?.media?.controller?.transportControls?.skipToPrevious() }
+                val play = ctl(android.R.drawable.ic_media_pause, dp(58)) {
+                    val mm = shown?.media ?: return@ctl
+                    if (mm.playing) mm.controller.transportControls.pause() else mm.controller.transportControls.play()
+                }
+                val next = ctl(android.R.drawable.ic_media_next, dp(48)) { shown?.media?.controller?.transportControls?.skipToNext() }
+                ctrl.addView(prev); ctrl.addView(play); ctrl.addView(next)
+                c.addView(ctrl)
+
+                upd = {
+                    shown?.media?.let { mm ->
+                        wave.playing = mm.playing
+                        play.setImageResource(if (mm.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+                        val pos = mm.livePosition()
+                        if (!dragging && mm.duration > 0) seek.progress = (pos * 1000 / mm.duration).toInt()
+                        tPos.text = fmt(pos)
+                        tDur.text = if (mm.duration > 0) fmt(mm.duration) else "--:--"
+                    }
+                }
+                upd()
+            }
+
+            ItemType.CALL -> {
+                val it = s.item!!
+                val top = row()
+                top.addView(img(it.largeIcon ?: it.icon, dp(52)))
+                val txt = col()
+                txt.addView(tv(it.title.ifEmpty { "Llamada" }, 17f, Color.WHITE, bold = true))
+                if (it.showChrono) txt.addView(chrono(it, 14f, GREEN).apply { setPadding(0, dp(4), 0, 0) })
+                else txt.addView(tv(it.text.ifEmpty { "Llamada entrante" }, 14f, grey).apply { setPadding(0, dp(4), 0, 0) })
+                top.addView(weighted(txt, dp(14)))
+                c.addView(top)
+                actionsRow(it, true)
+            }
+
+            ItemType.TIMER -> {
+                val it = s.item!!
+                val head = row()
+                head.addView(img(it.icon, dp(18), dpf(5f)))
+                head.addView(tv(it.appName, 12.5f, grey).apply { setPadding(dp(8), 0, 0, 0) })
+                c.addView(head)
+                c.addView(chrono(it, 44f, ORANGE).apply { setPadding(0, dp(8), 0, 0) })
+                if (it.title.isNotEmpty()) c.addView(tv(it.title, 14f, grey))
+                actionsRow(it, false)
+            }
+
+            ItemType.PROGRESS -> {
+                val it = s.item!!
+                val head = row()
+                head.addView(img(it.icon, dp(18), dpf(5f)))
+                head.addView(tv(it.appName, 12.5f, grey).apply { setPadding(dp(8), 0, 0, 0) })
+                c.addView(head)
+                c.addView(tv(it.title, 16f, Color.WHITE, bold = true, lines = 2).apply { setPadding(0, dp(10), 0, 0) })
+                if (it.text.isNotEmpty()) c.addView(tv(it.text, 13.5f, grey, lines = 2).apply { setPadding(0, dp(4), 0, 0) })
+                val pb = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    progressTintList = android.content.res.ColorStateList.valueOf(accent)
+                    max = 1000
+                }
+                c.addView(pb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(16)).apply { topMargin = dp(10) })
+                upd = {
+                    val cur = IslandBus.ongoing[s.key] ?: it
+                    pb.isIndeterminate = cur.progress < 0 || cur.progressMax <= 0
+                    if (!pb.isIndeterminate) pb.progress = cur.progress * 1000 / cur.progressMax
+                }
+                upd()
+                actionsRow(it, false)
+            }
+
+            ItemType.CHARGING, ItemType.LOWBAT -> {
+                val it = s.item!!
+                val top = row()
+                top.addView(tv("${it.level}%", 38f, accent, bold = true))
+                top.addView(tv(if (s.type == ItemType.CHARGING) "  Cargando" else "  Batería baja", 16f, Color.WHITE))
+                c.addView(top)
+                val pb = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    progressTintList = android.content.res.ColorStateList.valueOf(accent)
+                    max = 100; progress = it.level
+                }
+                c.addView(pb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(16)).apply { topMargin = dp(10) })
+            }
+        }
+        return Pair(c, upd)
+    }
+
+    companion object {
+        const val GREEN = 0xFF34C759.toInt()
+        const val ORANGE = 0xFFFF9F0A.toInt()
+        const val RED = 0xFFFF453A.toInt()
+    }
+}

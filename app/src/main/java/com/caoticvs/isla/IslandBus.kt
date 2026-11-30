@@ -1,0 +1,94 @@
+package com.caoticvs.isla
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.graphics.Bitmap
+import android.graphics.drawable.Drawable
+import android.media.session.MediaController
+import android.os.Handler
+import android.os.Looper
+
+enum class ItemType { CALL, TIMER, MEDIA, CHARGING, LOWBAT, NOTIFICATION, PROGRESS }
+
+/** Una "actividad" que la isla puede mostrar. */
+data class IslandItem(
+    val key: String,
+    val type: ItemType,
+    val pkg: String,
+    val appName: String = "",
+    val icon: Drawable? = null,
+    val largeIcon: Drawable? = null,
+    val title: String = "",
+    val text: String = "",
+    val showChrono: Boolean = false,
+    val chronoWhen: Long = 0L,
+    val countDown: Boolean = false,
+    val contentIntent: PendingIntent? = null,
+    val actions: List<Notification.Action> = emptyList(),
+    val replyAction: Notification.Action? = null,
+    val progress: Int = -1,
+    val progressMax: Int = 0,
+    val incoming: Boolean = false,
+    val level: Int = 0,
+    val time: Long = System.currentTimeMillis()
+)
+
+data class MediaInfo(
+    val controller: MediaController,
+    val pkg: String,
+    val title: String,
+    val artist: String,
+    val art: Bitmap?,
+    val playing: Boolean,
+    val duration: Long,
+    val position: Long,
+    val positionTime: Long,
+    val speed: Float
+) {
+    /** Posición estimada en este instante. */
+    fun livePosition(): Long {
+        if (!playing) return position
+        val p = position + ((android.os.SystemClock.elapsedRealtime() - positionTime) * speed).toLong()
+        return if (duration > 0) p.coerceIn(0, duration) else p.coerceAtLeast(0)
+    }
+}
+
+/** Centro de comunicación entre los servicios y la isla. */
+object IslandBus {
+    private val main = Handler(Looper.getMainLooper())
+    private val listeners = mutableListOf<() -> Unit>()
+
+    /** Actividades persistentes (llamada, cronómetro, descarga). */
+    val ongoing = LinkedHashMap<String, IslandItem>()
+    /** Avisos de paso (notificaciones, carga, batería baja). */
+    val transient = ArrayDeque<IslandItem>()
+    var media: MediaInfo? = null
+    var listenerConnected = false
+
+    fun listen(l: () -> Unit) { listeners.add(l) }
+    fun unlisten(l: () -> Unit) { listeners.remove(l) }
+
+    fun changed() {
+        main.post { listeners.toList().forEach { it() } }
+    }
+
+    fun putOngoing(item: IslandItem) = main.post {
+        ongoing[item.key] = item; listeners.toList().forEach { it() }
+    }
+
+    fun removeOngoing(key: String) = main.post {
+        if (ongoing.remove(key) != null) listeners.toList().forEach { it() }
+        if (transient.removeAll { it.key == key }) listeners.toList().forEach { it() }
+    }
+
+    fun pushTransient(item: IslandItem) = main.post {
+        transient.removeAll { it.key == item.key }
+        transient.addLast(item)
+        while (transient.size > 6) transient.removeFirst()
+        listeners.toList().forEach { it() }
+    }
+
+    fun setMedia(m: MediaInfo?) = main.post {
+        media = m; listeners.toList().forEach { it() }
+    }
+}

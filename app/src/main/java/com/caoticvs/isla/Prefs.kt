@@ -1,0 +1,64 @@
+package com.caoticvs.isla
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** Todos los ajustes de la isla, guardados en el teléfono. */
+class Prefs(context: Context) {
+    val sp: SharedPreferences = context.applicationContext
+        .getSharedPreferences("isla", Context.MODE_PRIVATE)
+
+    companion object {
+        const val ENABLED = "enabled"
+        const val F_NOTIF = "f_notif"
+        const val F_MEDIA = "f_media"
+        const val F_CALL = "f_call"
+        const val F_TIMER = "f_timer"
+        const val F_CHARGE = "f_charge"
+        const val F_PROGRESS = "f_progress"
+        const val F_LOWBAT = "f_lowbat"
+        const val F_DUAL = "f_dual"
+        const val F_REPLY = "f_reply"
+        const val F_HAPTIC = "f_haptic"
+        const val F_ART_COLOR = "f_art_color"
+        const val HIDE_IDLE = "hide_idle"
+        const val HIDE_LANDSCAPE = "hide_landscape"
+        const val SHOW_LOCK = "show_lock"
+        const val W = "w"
+        const val H = "h"
+        const val Y = "y"
+        const val X = "x"
+        const val ROUND = "round"
+        const val COMPACT_EXTRA = "compact_extra"
+        const val NOTIF_SECS = "notif_secs"
+        const val ANIM = "anim"
+        const val BOUNCE = "bounce"
+        const val COLOR = "color"
+        const val ACCENT = "accent"
+        const val BLACKLIST = "blacklist"
+        const val CALIBRATE = "calibrate"
+    }
+
+    fun b(key: String, def: Boolean = true) = sp.getBoolean(key, def)
+    fun i(key: String, def: Int) = sp.getInt(key, def)
+    fun put(key: String, v: Boolean) = sp.edit().putBoolean(key, v).apply()
+    fun put(key: String, v: Int) = sp.edit().putInt(key, v).apply()
+
+    val enabled get() = b(ENABLED)
+    val widthDp get() = i(W, 96)
+    val heightDp get() = i(H, 32)
+    val yDp get() = i(Y, 8)
+    val xDp get() = i(X, 0)
+    val roundPct get() = i(ROUND, 100)
+    val compactExtraDp get() = i(COMPACT_EXTRA, 110)
+    val notifSecs get() = i(NOTIF_SECS, 5)
+    val animMs get() = i(ANIM, 420)
+    val bounce get() = i(BOUNCE, 40)
+    val color get() = i(COLOR, 0xFF000000.toInt())
+    val accent get() = i(ACCENT, 0xFF7CF29A.toInt())
+    val calibrate get() = b(CALIBRATE, false)
+
+    var blacklist: Set<String>
+        get() = sp.getStringSet(BLACKLIST, emptySet()) ?: emptySet()
+        set(v) = sp.edit().putStringSet(BLACKLIST, HashSet(v)).apply()
+}

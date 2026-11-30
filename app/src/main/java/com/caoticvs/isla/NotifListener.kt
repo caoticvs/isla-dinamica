@@ -1,0 +1,206 @@
+package com.caoticvs.isla
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.os.Build
+import android.os.SystemClock
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+
+/** Lee notificaciones y reproductores de música para alimentar la isla. */
+class NotifListener : NotificationListenerService() {
+
+    private lateinit var prefs: Prefs
+    private var msm: MediaSessionManager? = null
+    private val callbacks = HashMap<MediaController, MediaController.Callback>()
+    private var controllers: List<MediaController> = emptyList()
+    private val seen = HashMap<String, Long>()
+
+    private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list ->
+        bindControllers(list ?: emptyList())
+    }
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        prefs = Prefs(this)
+        IslandBus.listenerConnected = true
+        try {
+            val m = getSystemService(MediaSessionManager::class.java)
+            msm = m
+            val cn = ComponentName(this, NotifListener::class.java)
+            m.addOnActiveSessionsChangedListener(sessionsListener, cn)
+            bindControllers(m.getActiveSessions(cn))
+        } catch (_: Exception) { }
+        try {
+            activeNotifications?.forEach { handle(it, initial = true) }
+        } catch (_: Exception) { }
+    }
+
+    override fun onListenerDisconnected() {
+        IslandBus.listenerConnected = false
+        try { msm?.removeOnActiveSessionsChangedListener(sessionsListener) } catch (_: Exception) { }
+        callbacks.forEach { (c, cb) -> c.unregisterCallback(cb) }
+        callbacks.clear()
+        super.onListenerDisconnected()
+    }
+
+    // ---------------- Música ----------------
+
+    private fun bindControllers(list: List<MediaController>) {
+        callbacks.forEach { (c, cb) -> try { c.unregisterCallback(cb) } catch (_: Exception) { } }
+        callbacks.clear()
+        controllers = list
+        for (c in list) {
+            val cb = object : MediaController.Callback() {
+                override fun onPlaybackStateChanged(state: PlaybackState?) = refreshMedia()
+                override fun onMetadataChanged(metadata: MediaMetadata?) = refreshMedia()
+                override fun onSessionDestroyed() = refreshMedia()
+            }
+            try { c.registerCallback(cb); callbacks[c] = cb } catch (_: Exception) { }
+        }
+        refreshMedia()
+    }
+
+    private fun refreshMedia() {
+        if (!::prefs.isInitialized) prefs = Prefs(this)
+        val bl = prefs.blacklist
+        val candidates = controllers.filter { it.packageName !in bl && it.metadata != null }
+        val c = candidates.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            ?: candidates.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PAUSED }
+        if (c == null) { IslandBus.setMedia(null); return }
+        val md = c.metadata!!
+        val st = c.playbackState
+        val art: Bitmap? = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        val title = md.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: ""
+        val artist = md.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: md.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+            ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE) ?: ""
+        IslandBus.setMedia(
+            MediaInfo(
+                controller = c,
+                pkg = c.packageName,
+                title = title,
+                artist = artist,
+                art = art,
+                playing = st?.state == PlaybackState.STATE_PLAYING,
+                duration = md.getLong(MediaMetadata.METADATA_KEY_DURATION),
+                position = st?.position ?: 0L,
+                positionTime = st?.lastPositionUpdateTime ?: SystemClock.elapsedRealtime(),
+                speed = if ((st?.playbackSpeed ?: 0f) > 0f) st!!.playbackSpeed else 1f
+            )
+        )
+    }
+
+    // ---------------- Notificaciones ----------------
+
+    override fun onNotificationPosted(sbn: StatusBarNotification) {
+        try { handle(sbn, initial = false) } catch (_: Exception) { }
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        IslandBus.removeOngoing(sbn.key)
+    }
+
+    private fun appLabel(pkg: String): String = try {
+        val pm = packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    } catch (_: PackageManager.NameNotFoundException) { pkg }
+
+    private fun handle(sbn: StatusBarNotification, initial: Boolean) {
+        if (!::prefs.isInitialized) prefs = Prefs(this)
+        val pkg = sbn.packageName
+        if (pkg == packageName || pkg in prefs.blacklist) return
+        val n = sbn.notification
+        val ex = n.extras
+        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        // La música va por el reproductor, no por la notificación
+        if (ex.containsKey(Notification.EXTRA_MEDIA_SESSION)) return
+
+        val title = (ex.getCharSequence(Notification.EXTRA_TITLE)
+            ?: ex.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE) ?: "").toString()
+        var text = (ex.getCharSequence(Notification.EXTRA_BIG_TEXT)
+            ?: ex.getCharSequence(Notification.EXTRA_TEXT) ?: "").toString()
+        if (text.isEmpty()) {
+            val lines = ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            if (lines != null && lines.isNotEmpty()) text = lines.last().toString()
+        }
+
+        val small = try { n.smallIcon?.loadDrawable(createPackageContext(pkg, 0)) } catch (_: Exception) { null }
+        val appIcon = try { packageManager.getApplicationIcon(pkg) } catch (_: Exception) { null }
+        val large = try { n.getLargeIcon()?.loadDrawable(this) } catch (_: Exception) { null }
+        val actions = n.actions?.toList() ?: emptyList()
+        val reply = actions.firstOrNull { a ->
+            a.remoteInputs?.any { it.allowFreeFormInput } == true
+        }
+        val ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0
+        val template = ex.getString(Notification.EXTRA_TEMPLATE) ?: ""
+
+        val isCall = n.category == Notification.CATEGORY_CALL || template.contains("CallStyle")
+        val chrono = ex.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)
+        val pMax = ex.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
+        val pIndeterminate = ex.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)
+
+        val base = IslandItem(
+            key = sbn.key, type = ItemType.NOTIFICATION, pkg = pkg, appName = appLabel(pkg),
+            icon = appIcon ?: small, largeIcon = large, title = title, text = text,
+            contentIntent = n.contentIntent, actions = actions,
+            replyAction = if (prefs.b(Prefs.F_REPLY)) reply else null
+        )
+
+        when {
+            isCall && prefs.b(Prefs.F_CALL) -> {
+                val incoming = !chrono
+                IslandBus.putOngoing(
+                    base.copy(
+                        type = ItemType.CALL, showChrono = chrono, chronoWhen = n.`when`,
+                        incoming = incoming
+                    )
+                )
+            }
+            isCall -> return
+            chrono && ongoing && prefs.b(Prefs.F_TIMER) -> {
+                val cd = Build.VERSION.SDK_INT >= 24 &&
+                        ex.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)
+                IslandBus.putOngoing(
+                    base.copy(type = ItemType.TIMER, showChrono = true, chronoWhen = n.`when`, countDown = cd)
+                )
+            }
+            ongoing && (pMax > 0 || pIndeterminate) && prefs.b(Prefs.F_PROGRESS) -> {
+                IslandBus.putOngoing(
+                    base.copy(
+                        type = ItemType.PROGRESS,
+                        progress = if (pIndeterminate) -1 else ex.getInt(Notification.EXTRA_PROGRESS, 0),
+                        progressMax = pMax
+                    )
+                )
+            }
+            ongoing -> return
+            initial -> return
+            prefs.b(Prefs.F_NOTIF) -> {
+                // Evitar repetir avisos silenciosos o actualizaciones
+                val ranking = NotificationListenerService.Ranking()
+                if (currentRanking?.getRanking(sbn.key, ranking) == true &&
+                    ranking.importance < NotificationManager.IMPORTANCE_DEFAULT) return
+                if (title.isEmpty() && text.isEmpty()) return
+                val now = System.currentTimeMillis()
+                val sig = sbn.key + "|" + title + "|" + text
+                val last = seen[sig]
+                if (last != null && now - last < 30_000) return
+                if (n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0 && seen.keys.any { it.startsWith(sbn.key + "|") } && last != null) return
+                seen[sig] = now
+                if (seen.size > 200) seen.entries.removeAll { now - it.value > 120_000 }
+                IslandBus.pushTransient(base)
+            }
+        }
+    }
+}
