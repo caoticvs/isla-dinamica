@@ -887,6 +887,20 @@ class IslandController(private val ctx: AccessibilityService) {
         return try { rv.apply(night, parent) } catch (_: Exception) { null }
     }
 
+    /** Dato corto e informativo cuando no hay cronómetro: tiempo, distancia, estado ("Pausado"), etc. */
+    private fun shortInfo(it: IslandItem): String {
+        val sources = listOf(it.text, it.title).filter { s -> s.isNotBlank() }
+        // 1) Algo con números: "4:32", "5 min", "1,2 km", "3 paradas"
+        val num = Regex("""\d{1,2}:\d{2}(:\d{2})?|\d+([.,]\d+)?\s?(min|h|km|m|s|%)\b|\d+([.,]\d+)?""", RegexOption.IGNORE_CASE)
+        for (src in sources) num.find(src)?.let { m -> return m.value.trim().take(9) }
+        // 2) Una palabra corta que describa el estado
+        for (src in sources) {
+            val word = src.trim().split(Regex("\\s+")).firstOrNull { w -> w.length in 3..9 }
+            if (word != null) return word.trimEnd('.', ',', ':')
+        }
+        return if (it.type == ItemType.TIMER) "Reloj" else it.appName.take(9)
+    }
+
     private fun luminance(c: Int): Double =
         (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255
 
@@ -895,10 +909,7 @@ class IslandController(private val ctx: AccessibilityService) {
         it.showChrono -> chrono(it, sp, color)
         it.badge.isNotEmpty() -> tv(it.badge.take(9), sp, color, bold = true)
         it.progressMax > 0 && it.progress >= 0 -> tv("${it.progress * 100 / it.progressMax}%", sp, color, bold = true)
-        else -> View(ctx).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
-            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(4) }
-        }
+        else -> tv(shortInfo(it), sp, color, bold = true)
     }
 
     private fun fmt(ms: Long): String {
