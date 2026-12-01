@@ -14,6 +14,9 @@ import kotlin.math.sin
 import kotlin.math.min
 import kotlin.math.max
 
+/** Intervalo de cuadro para animaciones suaves pero ahorrativas (~30 cuadros por segundo). */
+const val FRAME_30 = 33L
+
 /** Barras de ecualizador animadas para la música. */
 class WaveView(context: Context) : View(context) {
     var playing = true
@@ -46,7 +49,7 @@ class WaveView(context: Context) : View(context) {
             rect.set(x, (h - bh) / 2f, x + bw, (h + bh) / 2f)
             canvas.drawRoundRect(rect, bw / 2f, bw / 2f, paint)
         }
-        if (playing && isAttachedToWindow) postInvalidateOnAnimation()
+        if (playing && isAttachedToWindow) postInvalidateDelayed(FRAME_30)   // 30 cuadros/s bastan
     }
 }
 
@@ -125,7 +128,7 @@ class SquigglyProgress(context: Context) : View(context) {
         if (x + (thumbW + 4f) * d < width - pad) canvas.drawLine(x + (thumbW + 4f) * d, cy, width - pad, cy, rest)
         rect.set(x - thumbW / 2f * d, cy - thumbH / 2f * d, x + thumbW / 2f * d, cy + thumbH / 2f * d)
         canvas.drawRoundRect(rect, thumbW / 2f * d, thumbW / 2f * d, thumb)
-        if (isAttachedToWindow && (playing || abs(amp - target) > 0.01f)) postInvalidateOnAnimation()
+        if (isAttachedToWindow && (playing || abs(amp - target) > 0.01f)) postInvalidateDelayed(FRAME_30)
     }
     private val rect = RectF()
 
@@ -204,7 +207,7 @@ class RingView(context: Context) : View(context) {
     var thicknessDp = 3f
     var onEnd: (() -> Unit)? = null
 
-    init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+    init { if (android.os.Build.VERSION.SDK_INT < 28) setLayerType(LAYER_TYPE_SOFTWARE, null) }
 
     /** hole: rectángulo del hueco en coordenadas de esta vista. */
     fun play(color: Int, hole: RectF, circle: Boolean, durationMs: Long, corner: Float = hole.height() / 2f, gapPx: Float = 3f * d) {
@@ -448,7 +451,7 @@ class TimerRingView(context: Context) : View(context) {
     private var active = false
     var thicknessDp = 3f
 
-    init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+    init { if (android.os.Build.VERSION.SDK_INT < 28) setLayerType(LAYER_TYPE_SOFTWARE, null) }
 
     fun setShape(hole: RectF, circle: Boolean, corner: Float) {
         val gap = 3f * d
@@ -600,6 +603,9 @@ class TimerRingView(context: Context) : View(context) {
                 }
             }
         }
-        postInvalidateOnAnimation()
+        // Solo se anima rápido lo que se mueve (la estela del cronómetro o una transición);
+        // el resto (batería, avance de canción, temporizador) cambia lento: basta redibujar a menudo pero sin prisa
+        val moving = (!countdown && prov == null && !none && segCount <= 1) || abs(segMix - target) > 0.01f
+        if (isAttachedToWindow && visibility == VISIBLE && alpha > 0f) postInvalidateDelayed(if (moving) FRAME_30 else 250L)
     }
 }

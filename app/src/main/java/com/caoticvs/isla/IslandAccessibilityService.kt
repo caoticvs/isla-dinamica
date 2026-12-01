@@ -19,6 +19,8 @@ class IslandAccessibilityService : AccessibilityService() {
     private val battery = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
+                Intent.ACTION_SCREEN_OFF -> controller?.setScreenOn(false)
+                Intent.ACTION_SCREEN_ON -> controller?.setScreenOn(true)
                 Intent.ACTION_POWER_CONNECTED -> {
                     lowWarned = false
                     if (prefs.b(Prefs.F_CHARGE)) {
@@ -65,6 +67,8 @@ class IslandAccessibilityService : AccessibilityService() {
         val f = IntentFilter().apply {
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
         }
         registerReceiver(battery, f)
     }

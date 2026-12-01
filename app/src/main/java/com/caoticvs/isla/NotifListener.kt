@@ -38,6 +38,7 @@ class NotifListener : NotificationListenerService() {
             m.addOnActiveSessionsChangedListener(sessionsListener, cn)
             bindControllers(m.getActiveSessions(cn))
         } catch (_: Exception) { }
+        recount()
         try {
             activeNotifications?.forEach { handle(it, initial = true) }
         } catch (_: Exception) { }
@@ -114,10 +115,12 @@ class NotifListener : NotificationListenerService() {
     // ---------------- Notificaciones ----------------
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        recount()
         try { handle(sbn, initial = false) } catch (_: Exception) { }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        recount()
         IslandBus.removeOngoing(sbn.key)
     }
 
@@ -126,13 +129,19 @@ class NotifListener : NotificationListenerService() {
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
     } catch (_: PackageManager.NameNotFoundException) { pkg }
 
-    /** Cuántas notificaciones (no persistentes) tiene una app en el panel ahora mismo. */
-    fun countFor(pkg: String): Int = try {
-        activeNotifications?.count {
-            it.packageName == pkg &&
+    /** Notificaciones (no persistentes) por app; se recalcula solo cuando llega o se borra una. */
+    @Volatile private var counts: Map<String, Int> = emptyMap()
+
+    private fun recount() {
+        counts = try {
+            activeNotifications?.filter {
                 it.notification.flags and (Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT) == 0
-        } ?: 0
-    } catch (_: Exception) { 0 }
+            }?.groupingBy { it.packageName }?.eachCount() ?: emptyMap()
+        } catch (_: Exception) { emptyMap() }
+    }
+
+    /** Cuántas notificaciones tiene una app en el panel ahora mismo (sin consultar al sistema). */
+    fun countFor(pkg: String): Int = counts[pkg] ?: 0
 
     /** Claves de las notificaciones que existen ahora mismo en el sistema. */
     fun activeKeys(): Set<String>? = try { activeNotifications?.map { it.key }?.toHashSet() } catch (_: Exception) { null }

@@ -84,6 +84,16 @@ class IslandController(private val ctx: AccessibilityService) {
     private var replyField: EditText? = null
 
     private val busListener: () -> Unit = { render() }
+    private var screenOn = true
+
+    /** La pantalla se apagó o se encendió: se pausa todo el trabajo de fondo mientras está apagada. */
+    fun setScreenOn(on: Boolean) {
+        if (on == screenOn) return
+        screenOn = on
+        h.removeCallbacks(ticker)
+        if (on) { h.post(ticker); render(force = true) }
+        else { AudioLevels.want(false); if (::timerRing.isInitialized) { timerRing.stop(); timerRingSig = ""; pagesSig = "" } }
+    }
     private lateinit var ringView: RingView
     private lateinit var ringLp: WindowManager.LayoutParams
     private lateinit var timerRing: TimerRingView
@@ -94,7 +104,11 @@ class IslandController(private val ctx: AccessibilityService) {
         applyGeometry(); render(force = true); updateTimerRing()
     }
     private val ticker = object : Runnable {
-        override fun run() { tick(); h.postDelayed(this, 500) }
+        override fun run() {
+            if (!screenOn) return                       // con la pantalla apagada no se revisa nada
+            tick()
+            h.postDelayed(this, if (mode == Mode.EXPANDED) 500L else 1000L)
+        }
     }
 
     // ------------------------------------------------------------ util
@@ -225,7 +239,8 @@ class IslandController(private val ctx: AccessibilityService) {
         val targetAlpha = if (open) 0f else 1f
         if (timerRing.alpha != targetAlpha && timerRing.tag != targetAlpha) {
             timerRing.tag = targetAlpha
-            timerRing.animate().alpha(targetAlpha).setDuration(if (open) 120 else 260).start()
+            timerRing.animate().alpha(targetAlpha).setDuration(if (open) 120 else 260)
+                .withEndAction { timerRing.invalidate() }.start()   // reanuda el dibujo al volver a verse
         }
         if (!prefs.b(Prefs.F_TIMER_RING) || hiddenNow()) {
             if (timerRingSig.isNotEmpty()) { timerRing.stop(); timerRingSig = ""; pagesSig = "" }
@@ -657,7 +672,7 @@ class IslandController(private val ctx: AccessibilityService) {
         if (!::root.isInitialized) return
         updateAudioLevels()
         val nowR = SystemClock.elapsedRealtime()
-        if (nowR - lastReconcile > 3000) { lastReconcile = nowR; reconcile() }
+        if (nowR - lastReconcile > 10_000) { lastReconcile = nowR; reconcile() }
         updateTimerRing()
         val now = SystemClock.elapsedRealtime()
         val tk = transientKey
