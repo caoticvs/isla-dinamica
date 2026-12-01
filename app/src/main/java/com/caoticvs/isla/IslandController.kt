@@ -215,8 +215,8 @@ class IslandController(private val ctx: AccessibilityService) {
     /**
      * Contorno de la cámara, según la página que se ve en la isla:
      * música/video y descargas = se llena con el avance; temporizador = se borra; cronómetro = estela.
-     * Con varias páginas, al cambiar de página se vuelve tramos (uno por página) por un momento;
-     * si la página no tiene progreso (un mensaje), los tramos se quedan fijos.
+     * Con varias páginas se divide en tramos fijos (uno por página); el tramo de la página
+     * actual se llena con su avance.
      */
     private fun updateTimerRing() {
         if (!::timerRing.isInitialized) return
@@ -309,7 +309,7 @@ class IslandController(private val ctx: AccessibilityService) {
         if (psig != pagesSig) {
             pagesSig = psig
             if (psig.isEmpty()) timerRing.clearSegments()
-            else timerRing.segments(pg.size, active, color, permanent = kind == "none")
+            else timerRing.segments(pg.size, active, color)
         }
     }
 

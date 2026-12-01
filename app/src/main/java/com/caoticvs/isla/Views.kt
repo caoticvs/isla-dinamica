@@ -484,18 +484,16 @@ class TimerRingView(context: Context) : View(context) {
     private var segCount = 0
     private var segActive = 0
     private var segColor = Color.WHITE
-    private var segUntil = 0L
     private var segMix = 0f
     private val segPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
 
-    /** Muestra los tramos: fijos ([permanent]) o por un momento tras cambiar de página. */
-    fun segments(count: Int, active: Int, color: Int, permanent: Boolean, flashMs: Long = 1600) {
+    /** Tramos fijos, uno por página; el de la página actual se llena con su avance. */
+    fun segments(count: Int, active: Int, color: Int) {
         segCount = count; segActive = active; segColor = color
-        segUntil = if (permanent) Long.MAX_VALUE else android.os.SystemClock.uptimeMillis() + flashMs
         start()
     }
 
-    fun clearSegments() { segUntil = 0L; invalidate() }
+    fun clearSegments() { segCount = 0; invalidate() }
 
     /** Página sin progreso (un mensaje, una llamada): el contorno solo muestra los tramos. */
     fun noProgress() { provider = null; none = true; countdown = false; start() }
@@ -506,7 +504,7 @@ class TimerRingView(context: Context) : View(context) {
         setColor(color); countdown = false; provider = f; start()
     }
 
-    fun stop() { active = false; provider = null; none = false; segUntil = 0L; segMix = 0f; visibility = GONE }
+    fun stop() { active = false; provider = null; none = false; segCount = 0; segMix = 0f; visibility = GONE }
 
     private fun setColor(c: Int) { track.color = c; line.color = c; glow.color = c }
     private fun start() { if (!active) { active = true; visibility = VISIBLE }; invalidate() }
@@ -518,11 +516,11 @@ class TimerRingView(context: Context) : View(context) {
         val sw = thicknessDp * d
         line.strokeWidth = sw; glow.strokeWidth = sw * 1.6f; track.strokeWidth = sw
         val now = System.currentTimeMillis()
-        val target = if (segCount > 1 && android.os.SystemClock.uptimeMillis() < segUntil) 1f else 0f
+        val target = if (segCount > 1) 1f else 0f
         segMix += (target - segMix) * 0.16f
         if (abs(segMix - target) < 0.01f) segMix = target
         // El progreso se desvanece mientras se ven los tramos
-        val progAlpha = if (none) 0f else 1f - segMix
+        val progAlpha = if (none || segCount > 1) 0f else 1f - segMix
         val layer = if (progAlpha < 1f) canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * progAlpha).toInt()) else -1
         seg.reset()
         val prov = provider
@@ -571,18 +569,30 @@ class TimerRingView(context: Context) : View(context) {
         }
         if (layer >= 0) canvas.restoreToCount(layer)
         // Tramos: uno por página, con separación; el de la página actual en color y más grueso
-        val segShow = if (none) max(segMix, if (segCount > 1) 1f else 0f) else segMix
-        if (segShow > 0.01f && segCount > 1) {
+        if (segCount > 1) {
+            // Avance de la página actual: se dibuja dentro de su tramo
+            val f = when {
+                none -> 1f
+                prov != null -> prov().coerceIn(0f, 1f)
+                countdown -> ((endMs - now).toFloat() / totalMs).coerceIn(0f, 1f)
+                else -> 1f
+            }
             val gap = 7f * d
             val span = len / segCount
             for (i in 0 until segCount) {
-                seg.reset()
-                pm.getSegment(i * span + gap / 2f, (i + 1) * span - gap / 2f, seg, true)
+                val a = i * span + gap / 2f
+                val b = (i + 1) * span - gap / 2f
                 val on = i == segActive
+                segPaint.strokeWidth = sw * (if (on) 1.2f else 1f)
+                seg.reset(); pm.getSegment(a, b, seg, true)
                 segPaint.color = if (on) segColor else Color.WHITE
-                segPaint.alpha = ((if (on) 255 else 100) * segShow).toInt()
-                segPaint.strokeWidth = sw * (if (on) 1.25f else 1f)
+                segPaint.alpha = if (on) 60 else 95
                 canvas.drawPath(seg, segPaint)
+                if (on && f > 0f) {
+                    seg.reset(); pm.getSegment(a, a + (b - a) * f, seg, true)
+                    segPaint.alpha = 255
+                    canvas.drawPath(seg, segPaint)
+                }
             }
         }
         postInvalidateOnAnimation()
