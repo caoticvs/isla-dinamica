@@ -552,10 +552,12 @@ class IslandController(private val ctx: AccessibilityService) {
                 IslandBus.transient.removeFirst()
                 if (transientKey == f.key) transientKey = null
                 if (ringAllowed()) ring(f.pkg)
-                // Queda como página del carrusel para leerla o responderla
-                IslandBus.recent.remove(f.key)
-                IslandBus.recent[f.key] = f
-                while (IslandBus.recent.size > 4) IslandBus.recent.remove(IslandBus.recent.keys.first())
+                // Queda como página del carrusel para leerla o responderla (no los avisos del sistema)
+                if (f.pkg !in SYSTEM_PKGS) {
+                    IslandBus.recent.remove(f.key)
+                    IslandBus.recent[f.key] = f
+                    while (IslandBus.recent.size > 4) IslandBus.recent.remove(IslandBus.recent.keys.first())
+                }
             }
         }
         if (hiddenNow()) {
@@ -1739,6 +1741,12 @@ class IslandController(private val ctx: AccessibilityService) {
     }
 
     companion object {
+        /** Avisos del propio sistema (batería, ajustes…): no entran al carrusel ni dividen el contorno. */
+        val SYSTEM_PKGS = setOf(
+            "android", "com.android.systemui", "com.android.settings", "com.google.android.settings.intelligence",
+            "com.android.shell", "com.google.android.apps.turbo", "com.android.phone", "com.google.android.gms",
+            "com.android.vending"
+        )
         const val GREEN = 0xFF34C759.toInt()
         const val ORANGE = 0xFFFF9F0A.toInt()
         const val RED = 0xFFFF453A.toInt()
