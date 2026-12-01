@@ -23,6 +23,7 @@ class Prefs(context: Context) {
         const val F_MY = "f_my"
         const val F_RING = "f_ring"
         const val F_LIVE = "f_live"
+        const val F_REACTIVE = "f_reactive"
         const val F_SYSVIEW = "f_sysview"
         const val F_TIMER_RING = "f_timer_ring"
         const val CAM_ADJ = "cam_adj"

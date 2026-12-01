@@ -34,8 +34,13 @@ class WaveView(context: Context) : View(context) {
         val gap = w / (n * 2.2f)
         val bw = (w - gap * (n - 1)) / n
         val t = (System.nanoTime() - start) / 1_000_000_000f
+        val live = playing && AudioLevels.fresh()
         for (i in 0 until n) {
-            val amp = if (playing) 0.25f + 0.75f * abs(sin(t * speeds[i] / 3f + phases[i])) else 0.18f
+            val amp = when {
+                live -> 0.18f + 0.82f * AudioLevels.levels[i]          // al ritmo real de la música
+                playing -> 0.25f + 0.75f * abs(sin(t * speeds[i] / 3f + phases[i]))
+                else -> 0.18f
+            }
             val bh = (h * amp).coerceAtLeast(bw)
             val x = i * (bw + gap)
             rect.set(x, (h - bh) / 2f, x + bw, (h + bh) / 2f)

@@ -151,6 +151,41 @@ class NotifListener : NotificationListenerService() {
         }
     }
 
+    private class MetricTime(val whenWall: Long, val timer: Boolean, val pausedMs: Long?)
+
+    /**
+     * Lee el tiempo de una notificación MetricStyle (Android 17) a través de su valor TimeDifference.
+     * Se usa reflexión porque esas clases son de Android 17 y la app compila con un SDK anterior.
+     */
+    private fun readMetric(n: Notification, pkg: String): MetricTime? {
+        try {
+            val b = Notification.Builder.recoverBuilder(createPackageContext(pkg, CONTEXT_RESTRICTED), n)
+            val style = b.javaClass.getMethod("getStyle").invoke(b) ?: return null
+            val metrics = (style.javaClass.getMethod("getMetrics").invoke(style) as? List<*>)?.filterNotNull() ?: return null
+            val critical = n.extras.getInt("android.metrics.criticalIndex", 0)
+            val ordered = listOfNotNull(metrics.getOrNull(critical)) + metrics
+            for (m in ordered) {
+                val getter = m.javaClass.methods.firstOrNull { it.parameterCount == 0 && it.returnType.simpleName == "MetricValue" }
+                    ?: m.javaClass.methods.firstOrNull { it.name == "getValue" && it.parameterCount == 0 }
+                    ?: continue
+                val v = getter.invoke(m) ?: continue
+                if (!v.javaClass.name.endsWith("TimeDifference")) continue
+                val isTimer = v.javaClass.getMethod("isTimer").invoke(v) as Boolean
+                val paused = v.javaClass.getMethod("getPausedDuration").invoke(v)
+                if (paused != null) {
+                    return MetricTime(0L, isTimer, paused.javaClass.getMethod("toMillis").invoke(paused) as Long)
+                }
+                val zr = v.javaClass.getMethod("getZeroElapsedRealtime").invoke(v) as Long?
+                if (zr != null) {
+                    return MetricTime(zr - android.os.SystemClock.elapsedRealtime() + System.currentTimeMillis(), isTimer, null)
+                }
+                val zt = v.javaClass.getMethod("getZeroTime").invoke(v)
+                if (zt != null) return MetricTime(zt.javaClass.getMethod("toEpochMilli").invoke(zt) as Long, isTimer, null)
+            }
+        } catch (_: Exception) { }
+        return null
+    }
+
     /** Abre la vista personalizada de la notificación y busca un cronómetro o un texto con la hora. */
     private fun readCustomTime(n: Notification, pkg: String = ""): Triple<Long?, Boolean, String>? {
         @Suppress("DEPRECATION")
@@ -250,7 +285,19 @@ class NotifListener : NotificationListenerService() {
         var cd = Build.VERSION.SDK_INT >= 24 && ex.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)
         var chronoOn = chrono
         var whenMs = n.`when`
-        if (!chrono && clockApp && ongoing) {
+        var pausedMs = -1L
+        // Android 17: el Reloj (y otras apps) publican el tiempo en una plantilla MetricStyle
+        val metric = if (template.contains("MetricStyle")) readMetric(n, pkg) else null
+        if (metric != null) {
+            cd = metric.timer
+            if (metric.pausedMs != null) {
+                chronoOn = false; pausedMs = metric.pausedMs
+                badge = android.text.format.DateUtils.formatElapsedTime(metric.pausedMs / 1000)
+            } else {
+                chronoOn = true; whenMs = metric.whenWall
+            }
+        }
+        if (metric == null && !chrono && clockApp && ongoing) {
             // El Reloj dibuja su tiempo en una vista propia: la abrimos y leemos su cronómetro
             readCustomTime(n, pkg)?.let { t ->
                 if (t.first != null) { chronoOn = true; whenMs = t.first!!; cd = t.second }
@@ -279,10 +326,10 @@ class NotifListener : NotificationListenerService() {
                 )
             }
             isCall -> return
-            (chrono || stopwatchCat || clockApp && badge.isNotEmpty()) && ongoing && clockApp && prefs.b(Prefs.F_TIMER) -> {
+            (metric != null || (chrono || stopwatchCat || clockApp && badge.isNotEmpty()) && clockApp) && ongoing && prefs.b(Prefs.F_TIMER) -> {
                 IslandBus.putOngoing(
                     base.copy(type = ItemType.TIMER, showChrono = chronoOn, chronoWhen = whenMs, countDown = cd, badge = badge,
-                        notification = n, color = n.color)
+                        notification = n, color = n.color, pausedMs = pausedMs)
                 )
             }
             promoted && ongoing && prefs.b(Prefs.F_LIVE) -> {

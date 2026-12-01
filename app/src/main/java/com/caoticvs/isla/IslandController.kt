@@ -236,6 +236,7 @@ class IslandController(private val ctx: AccessibilityService) {
         val media = cur?.media?.takeIf { prefs.b(Prefs.F_MEDIA) && it.duration > 0 }
         val kind: String = when {
             item != null && item.type == ItemType.TIMER && item.showChrono -> "timer"
+            item != null && item.type == ItemType.TIMER && item.pausedMs >= 0 && item.countDown -> "paused"
             media != null -> "media"
             item != null && item.progressMax > 0 -> "dl"
             cur != null -> "none"
@@ -251,7 +252,7 @@ class IslandController(private val ctx: AccessibilityService) {
         val shape = hole?.first ?: islandRect()
         val circle = hole?.second ?: false
         val color = when (kind) {
-            "timer" -> ORANGE
+            "timer", "paused" -> ORANGE
             "media" -> media?.art?.pastel() ?: baseAccent()
             "dl" -> item?.color?.takeIf { it != 0 && luminance(it) > 0.25 } ?: baseAccent()
             "none" -> when (cur?.type) {
@@ -280,7 +281,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 "timer" -> {
                     if (item!!.countDown) {
                         val remaining = item.chronoWhen - System.currentTimeMillis()
-                        val total = countdownTotals.getOrPut(item.key + item.chronoWhen) { max(remaining, 1000L) }
+                        val total = timerTotal(item.key, remaining)
                         timerRing.timer(color, item.chronoWhen, total)
                     } else timerRing.stopwatch(color, item.chronoWhen)
                 }
@@ -300,6 +301,10 @@ class IslandController(private val ctx: AccessibilityService) {
                     }
                 }
                 "cal" -> timerRing.progress(color) { 1f }
+                "paused" -> {
+                    val k = item!!.key
+                    timerRing.progress(color) { (IslandBus.ongoing[k] ?: item).let { timerFraction(it) ?: 1f } }
+                }
                 else -> timerRing.noProgress()
             }
         }
@@ -325,10 +330,7 @@ class IslandController(private val ctx: AccessibilityService) {
         return {
             val c = IslandBus.ongoing[k] ?: it0
             when {
-                c.type == ItemType.TIMER && c.showChrono && c.countDown -> {
-                    val total = countdownTotals.getOrPut(c.key + c.chronoWhen) { max(c.chronoWhen - System.currentTimeMillis(), 1000L) }
-                    ((c.chronoWhen - System.currentTimeMillis()).toFloat() / total).coerceIn(0f, 1f)
-                }
+                timerFraction(c) != null -> timerFraction(c)!!
                 c.progressMax > 0 -> c.progress.toFloat() / c.progressMax
                 else -> 1f
             }
@@ -441,6 +443,7 @@ class IslandController(private val ctx: AccessibilityService) {
     }
 
     fun stop() {
+        AudioLevels.stop()
         h.removeCallbacksAndMessages(null)
         IslandBus.unlisten(busListener)
         prefs.sp.unregisterOnSharedPreferenceChangeListener(prefListener)
@@ -617,15 +620,24 @@ class IslandController(private val ctx: AccessibilityService) {
         val staleRecent = IslandBus.recent.keys.filter { it !in keys && !it.startsWith("test") }
         staleRecent.forEach { IslandBus.recent.remove(it); changed = true }
         if (pinnedKey != null && (pinnedKey in stale || pinnedKey in staleRecent)) pinnedKey = null
-        countdownTotals.keys.removeAll { k -> IslandBus.ongoing.keys.none { k.startsWith(it) } }
+        countdownTotals.keys.retainAll(IslandBus.ongoing.keys)
         if (changed) {
             if (shownKey in stale || shownKey in staleRecent) { mode = Mode.HIDDEN; shownKey = null }
             render(force = true)
         }
     }
 
+    /** Enciende el analizador de audio solo mientras se ve la música sonando. */
+    private fun updateAudioLevels() {
+        val want = prefs.b(Prefs.F_REACTIVE, false) &&
+                ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                shown?.media?.playing == true && (mode == Mode.COMPACT || mode == Mode.EXPANDED) && !hiddenNow()
+        if (want) AudioLevels.start() else AudioLevels.stop()
+    }
+
     private fun tick() {
         if (!::root.isInitialized) return
+        updateAudioLevels()
         val nowR = SystemClock.elapsedRealtime()
         if (nowR - lastReconcile > 3000) { lastReconcile = nowR; reconcile() }
         updateTimerRing()
@@ -1101,12 +1113,27 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private val countdownTotals = HashMap<String, Long>()
 
+    /** Duración total de un temporizador (la mayor que se ha visto; sobrevive a las pausas). */
+    private fun timerTotal(key: String, remaining: Long): Long {
+        val prev = countdownTotals[key]
+        val t = if (prev == null || remaining > prev * 1.05f) max(remaining, 1000L) else prev
+        countdownTotals[key] = t
+        return t
+    }
+
+    /** Lo que falta de un temporizador (1 → 0), corriendo o en pausa; null si no es temporizador. */
+    private fun timerFraction(c: IslandItem): Float? {
+        if (c.type != ItemType.TIMER || !c.countDown) return null
+        val remaining = if (c.pausedMs >= 0) c.pausedMs else if (c.showChrono) c.chronoWhen - System.currentTimeMillis() else return null
+        return (remaining.toFloat() / timerTotal(c.key, remaining)).coerceIn(0f, 1f)
+    }
+
     /** Cuánto falta del temporizador (1 → 0) o el avance de una actividad en vivo; -1 si no aplica. */
     private fun ringFraction(it: IslandItem): Float {
         if (prefs.b(Prefs.F_TIMER_RING)) return -1f   // el progreso ya se ve en el contorno de la cámara
         if (it.showChrono && it.countDown) {
             val remaining = it.chronoWhen - System.currentTimeMillis()
-            val total = countdownTotals.getOrPut(it.key + it.chronoWhen) { max(remaining, 1000L) }
+            val total = timerTotal(it.key, remaining)
             return (remaining.toFloat() / total).coerceIn(0f, 1f)
         }
         if (it.progressMax > 0 && it.progress > 0) return it.progress.toFloat() / it.progressMax

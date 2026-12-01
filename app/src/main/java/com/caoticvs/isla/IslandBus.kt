@@ -36,6 +36,8 @@ data class IslandItem(
     val color: Int = 0,
     /** Notificación original, para dibujar la misma vista del sistema. */
     val notification: Notification? = null,
+    /** Temporizador o cronómetro en pausa: tiempo que muestra (ms); -1 si está corriendo. */
+    val pausedMs: Long = -1L,
 )
 
 data class MediaInfo(

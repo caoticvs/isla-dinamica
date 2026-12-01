@@ -181,6 +181,38 @@ class MainActivity : Activity() {
         parent.addView(row)
     }
 
+    /** Ondas al ritmo de la música: necesita el permiso de audio para usar el analizador del sistema. */
+    private fun reactiveToggle(parent: LinearLayout) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(9), 0, dp(9))
+        }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(text("Ondas al ritmo de la música", 15.5f))
+        col.addView(text("Analiza el sonido que sale del teléfono para mover las barras. No graba nada ni usa el micrófono, pero Android pide el permiso de audio para permitirlo.", 12.5f, GREY).apply { setPadding(0, dp(2), dp(8), 0) })
+        val granted = { checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
+        reactiveSwitch = Switch(this).apply {
+            isChecked = prefs.b(Prefs.F_REACTIVE, false) && granted()
+            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            thumbTintList = android.content.res.ColorStateList(states, intArrayOf(pal.onPrimary, pal.outline))
+            trackTintList = android.content.res.ColorStateList(states, intArrayOf(pal.primary, if (pal.dark) pal.n1_800 else pal.n1_100))
+            trackTintMode = android.graphics.PorterDuff.Mode.SRC
+            setOnCheckedChangeListener { sw, v ->
+                if (v && !granted()) {
+                    sw.isChecked = false
+                    requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 8)
+                } else prefs.put(Prefs.F_REACTIVE, v)
+            }
+        }
+        row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(reactiveSwitch)
+        row.setOnClickListener { reactiveSwitch?.toggle() }
+        parent.addView(row)
+    }
+
+    private var reactiveSwitch: Switch? = null
+
     /** Fila que muestra la opción elegida y abre una lista para cambiarla. */
     private fun choice(parent: LinearLayout, title: String, key: String, def: Int, options: List<String>) {
         val row = LinearLayout(this).apply {
@@ -327,6 +359,7 @@ class MainActivity : Activity() {
         val f = card()
         toggle(f, "Notificaciones", Prefs.F_NOTIF, desc = "WhatsApp, mensajes, correos…")
         toggle(f, "Responder desde la isla", Prefs.F_REPLY, desc = "Escribe la respuesta sin abrir la app")
+        reactiveToggle(f)
         toggle(f, "Música", Prefs.F_MEDIA, desc = "Portada, ondas, controles y barra de progreso. Desliza a los lados para cambiar de canción")
         toggle(f, "Llamadas", Prefs.F_CALL, desc = "Contestar, colgar y duración de la llamada")
         toggle(f, "Temporizadores y cronómetros", Prefs.F_TIMER, desc = "Del reloj, grabadoras, navegación…")
@@ -482,6 +515,10 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 7 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) postTest()
+        if (requestCode == 8 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            prefs.put(Prefs.F_REACTIVE, true)
+            reactiveSwitch?.isChecked = true
+        }
     }
 
     /** Explica y abre el ajuste del sistema para quitar el chip de "Actualizaciones en vivo" de una app. */
