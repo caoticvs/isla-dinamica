@@ -126,6 +126,14 @@ class NotifListener : NotificationListenerService() {
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
     } catch (_: PackageManager.NameNotFoundException) { pkg }
 
+    /** Cuántas notificaciones (no persistentes) tiene una app en el panel ahora mismo. */
+    fun countFor(pkg: String): Int = try {
+        activeNotifications?.count {
+            it.packageName == pkg &&
+                it.notification.flags and (Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT) == 0
+        } ?: 0
+    } catch (_: Exception) { 0 }
+
     /** Claves de las notificaciones que existen ahora mismo en el sistema. */
     fun activeKeys(): Set<String>? = try { activeNotifications?.map { it.key }?.toHashSet() } catch (_: Exception) { null }
 
