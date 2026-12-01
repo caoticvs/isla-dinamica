@@ -233,6 +233,55 @@ class MainActivity : Activity() {
         tv.postDelayed({ if (!isFinishing) refreshReactiveStatus() }, 1000)
     }
 
+    private fun isXiaomi(): Boolean =
+        listOf(Build.MANUFACTURER, Build.BRAND).any { it.equals("Xiaomi", true) || it.equals("Redmi", true) || it.equals("POCO", true) }
+
+    /** Abre la primera pantalla de ajustes que exista en este teléfono. */
+    private fun openFirst(vararg intents: Intent) {
+        for (i in intents) {
+            try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (_: Exception) { }
+        }
+        open(Intent(Settings.ACTION_SETTINGS))
+    }
+
+    /** Ayuda para teléfonos Xiaomi / Redmi / POCO con HyperOS. */
+    private fun xiaomiSection() {
+        section("Teléfonos Xiaomi (HyperOS)")
+        val c = card()
+        c.addView(text("HyperOS trae su propia isla. Ninguna app puede apagarla por su cuenta: hazlo tú en los ajustes para que no se encimen.", 13f, GREY).apply {
+            setPadding(0, dp(8), 0, dp(6))
+        })
+        fun step(title: String, desc: String, action: () -> Unit) {
+            c.addView(text(title, 15.5f, bold = true).apply { setPadding(0, dp(10), 0, 0) })
+            c.addView(text(desc, 12.5f, GREY).apply { setPadding(0, dp(2), 0, dp(6)) })
+            c.addView(button("Abrir", false, action).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) }
+            })
+        }
+        step("1 · Apagar la isla de HyperOS",
+            "En Notificaciones busca \"Hyper Island\" o \"Super Isla\" y apágala (o quita las apps de su lista).") {
+            openFirst(Intent("android.settings.NOTIFICATION_SETTINGS"), Intent(Settings.ACTION_SETTINGS))
+        }
+        step("2 · Inicio automático",
+            "Activa Isla Dinámica para que HyperOS no la cierre.") {
+            openFirst(
+                Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+            )
+        }
+        step("3 · Batería sin restricciones",
+            "En Ahorro de batería elige \"Sin restricciones\".") {
+            openFirst(
+                Intent("miui.intent.action.HIDDEN_APPS_CONFIG_ACTIVITY").putExtra("package_name", packageName)
+                    .putExtra("package_label", applicationInfo.loadLabel(packageManager).toString()),
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+            )
+        }
+        c.addView(text("Consejo: en la pantalla de apps recientes, mantén presionada Isla Dinámica y toca el candado.", 12.5f, GREY).apply {
+            setPadding(0, dp(8), 0, dp(10))
+        })
+    }
+
     /** Fila que muestra la opción elegida y abre una lista para cambiarla. */
     private fun choice(parent: LinearLayout, title: String, key: String, def: Int, options: List<String>) {
         val row = LinearLayout(this).apply {
@@ -349,6 +398,8 @@ class MainActivity : Activity() {
                 topMargin = dp(4); bottomMargin = dp(10)
             }
         })
+
+        if (isXiaomi()) xiaomiSection()
 
         section("2 · Posición y tamaño")
         val g = card()
