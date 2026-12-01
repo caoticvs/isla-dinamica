@@ -1190,13 +1190,6 @@ class IslandController(private val ctx: AccessibilityService) {
         return try { rv.apply(night, parent) } catch (_: Exception) { null }
     }
 
-    /** Nombre corto de quien envía la notificación ("Ana", "Banco"); si no hay, el de la app. */
-    private fun shortSender(it: IslandItem): String {
-        val src = it.title.trim().ifEmpty { it.appName }
-        val first = src.split(Regex("[\\s:,·|-]+")).firstOrNull { w -> w.isNotBlank() } ?: src
-        return if (first.length > 9) first.take(8) + "…" else first
-    }
-
     /** Dato corto e informativo cuando no hay cronómetro: tiempo, distancia, estado ("Pausado"), etc. */
     private fun shortInfo(it: IslandItem): String {
         val sources = listOf(it.text, it.title).filter { s -> s.isNotBlank() }
@@ -1330,29 +1323,22 @@ class IslandController(private val ctx: AccessibilityService) {
                 r.addView(tv("${it.level}%", 13f, accent, bold = true))
             }
             ItemType.NOTIFICATION -> {
-                // Izquierda: foto del contacto o ícono de la app.
-                // Derecha: con una notificación, el nombre corto de quien escribe; con varias, el contador.
+                // Izquierda: foto del contacto o ícono de la app. Derecha: cuántas notificaciones tiene esa app.
                 val it = s.item!!
                 r.addView(img(it.largeIcon ?: it.icon, inner))
                 r.addView(spacer())
                 val appColor = ringColorFor(it.pkg)
-                val name = tv(shortSender(it), 13f, pal.islandText, bold = true)
-                val badge = tv("", 12f, onAccentFor(appColor), bold = true).apply {
+                val badgeH = (inner * 0.72f).toInt()
+                val badge = tv("1", 12f, onAccentFor(appColor), bold = true).apply {
                     gravity = Gravity.CENTER
-                    minWidth = (inner * 0.8f).toInt()
-                    setPadding(dp(7), 0, dp(7), 0)
-                    background = GradientDrawable().apply { setColor(appColor); cornerRadius = dpf(20f) }
+                    minWidth = badgeH
+                    setPadding(dp(5), 0, dp(5), 0)
+                    background = GradientDrawable().apply { setColor(appColor); cornerRadius = badgeH / 2f }
                 }
-                r.addView(name)
-                r.addView(badge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (inner * 0.72f).toInt()))
+                r.addView(badge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, badgeH))
                 upd = {
-                    val n = NotifListener.instance?.countFor(it.pkg) ?: 1
-                    if (n > 1) {
-                        badge.text = if (n > 99) "99+" else n.toString()
-                        badge.visibility = View.VISIBLE; name.visibility = View.GONE
-                    } else {
-                        badge.visibility = View.GONE; name.visibility = View.VISIBLE
-                    }
+                    val n = max(1, NotifListener.instance?.countFor(it.pkg) ?: 1)
+                    badge.text = if (n > 99) "99+" else n.toString()
                 }
                 upd()
             }
