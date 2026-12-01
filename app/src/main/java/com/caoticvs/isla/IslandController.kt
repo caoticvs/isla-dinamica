@@ -530,7 +530,11 @@ class IslandController(private val ctx: AccessibilityService) {
     private fun hiddenNow(): Boolean {
         if (!prefs.enabled) return true
         if (landscape && prefs.b(Prefs.HIDE_LANDSCAPE)) return true
-        if (lockMode() != 0 && locked()) return true
+        if (lockMode() != 0 && locked()) {
+            // En modo "solo anillo", al conectar el cargador se ve únicamente la animación de carga
+            val charging = IslandBus.transient.firstOrNull()?.type == ItemType.CHARGING
+            return !(lockMode() == 1 && charging)
+        }
         return false
     }
 
