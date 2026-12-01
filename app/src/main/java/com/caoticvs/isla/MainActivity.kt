@@ -626,8 +626,37 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Datos de la cámara que informa este teléfono (para ajustar la isla en cada modelo). */
+    private fun cameraInfo(): String {
+        val sb = StringBuilder("■ Teléfono: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
+            .append(" · Android ").append(Build.VERSION.RELEASE).append("\n")
+        val dm = resources.displayMetrics
+        sb.append("  pantalla=").append(dm.widthPixels).append("x").append(dm.heightPixels)
+            .append("  densidad=").append(dm.density).append("\n")
+        try {
+            val cut = window.decorView.rootWindowInsets?.displayCutout
+            if (cut == null) sb.append("  cámara: el sistema no informa recorte\n")
+            else {
+                sb.append("  boundingRects=").append(cut.boundingRects.joinToString()).append("\n")
+                sb.append("  safeInsetTop=").append(cut.safeInsetTop).append("\n")
+                if (Build.VERSION.SDK_INT >= 31) {
+                    val p = cut.cutoutPath
+                    if (p != null) {
+                        val b = android.graphics.RectF()
+                        @Suppress("DEPRECATION")
+                        p.computeBounds(b, true)
+                        sb.append("  cutoutPath=").append(b.toShortString()).append("\n")
+                    } else sb.append("  cutoutPath=null\n")
+                }
+            }
+        } catch (e: Exception) { sb.append("  error: ").append(e.message).append("\n") }
+        sb.append("  ajustes: x=").append(prefs.xDp).append(" y=").append(prefs.yDp)
+            .append(" contorno=").append(prefs.i(Prefs.CAM_ADJ, 0)).append("\n\n")
+        return sb.toString()
+    }
+
     private fun showDump() {
-        val txt = NotifListener.dump()
+        val txt = cameraInfo() + NotifListener.dump()
         val tvw = TextView(this).apply {
             text = txt
             setTextIsSelectable(true)
