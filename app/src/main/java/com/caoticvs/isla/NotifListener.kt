@@ -188,6 +188,11 @@ class NotifListener : NotificationListenerService() {
         val n = sbn.notification
         val ex = n.extras
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        // La grabación de pantalla ya tiene su propio chip rojo del sistema: no va a la isla
+        if (pkg == "com.android.systemui" && n.flags and Notification.FLAG_ONGOING_EVENT != 0) {
+            IslandBus.removeOngoing(sbn.key)
+            return
+        }
         // La música va por el reproductor, no por la notificación
         if (ex.containsKey(Notification.EXTRA_MEDIA_SESSION)) {
             try { n.smallIcon?.loadDrawable(createPackageContext(pkg, 0))?.let { IslandBus.mediaIcons[pkg] = it } } catch (_: Exception) { }

@@ -484,16 +484,20 @@ class TimerRingView(context: Context) : View(context) {
     private var segCount = 0
     private var segActive = 0
     private var segColor = Color.WHITE
+    private var segFractions: List<() -> Float> = emptyList()
     private var segMix = 0f
     private val segPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
 
-    /** Tramos fijos, uno por página; el de la página actual se llena con su avance. */
-    fun segments(count: Int, active: Int, color: Int) {
-        segCount = count; segActive = active; segColor = color
+    /**
+     * Tramos fijos, uno por página. Cada tramo muestra el avance de su página:
+     * el actual en el color de la app, los demás en blanco semitenue.
+     */
+    fun segments(active: Int, color: Int, fractions: List<() -> Float>) {
+        segCount = fractions.size; segActive = active; segColor = color; segFractions = fractions
         start()
     }
 
-    fun clearSegments() { segCount = 0; invalidate() }
+    fun clearSegments() { segCount = 0; segFractions = emptyList(); invalidate() }
 
     /** Página sin progreso (un mensaje, una llamada): el contorno solo muestra los tramos. */
     fun noProgress() { provider = null; none = true; countdown = false; start() }
@@ -570,27 +574,23 @@ class TimerRingView(context: Context) : View(context) {
         if (layer >= 0) canvas.restoreToCount(layer)
         // Tramos: uno por página, con separación; el de la página actual en color y más grueso
         if (segCount > 1) {
-            // Avance de la página actual: se dibuja dentro de su tramo
-            val f = when {
-                none -> 1f
-                prov != null -> prov().coerceIn(0f, 1f)
-                countdown -> ((endMs - now).toFloat() / totalMs).coerceIn(0f, 1f)
-                else -> 1f
-            }
             val gap = 7f * d
             val span = len / segCount
             for (i in 0 until segCount) {
                 val a = i * span + gap / 2f
                 val b = (i + 1) * span - gap / 2f
                 val on = i == segActive
+                val f = segFractions.getOrNull(i)?.invoke()?.coerceIn(0f, 1f) ?: 1f
                 segPaint.strokeWidth = sw * (if (on) 1.2f else 1f)
-                seg.reset(); pm.getSegment(a, b, seg, true)
                 segPaint.color = if (on) segColor else Color.WHITE
-                segPaint.alpha = if (on) 60 else 95
+                // pista del tramo
+                seg.reset(); pm.getSegment(a, b, seg, true)
+                segPaint.alpha = if (on) 55 else 40
                 canvas.drawPath(seg, segPaint)
-                if (on && f > 0f) {
+                // avance de esa página
+                if (f > 0f) {
                     seg.reset(); pm.getSegment(a, a + (b - a) * f, seg, true)
-                    segPaint.alpha = 255
+                    segPaint.alpha = if (on) 255 else 140
                     canvas.drawPath(seg, segPaint)
                 }
             }

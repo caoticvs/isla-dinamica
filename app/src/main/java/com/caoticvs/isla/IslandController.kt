@@ -215,8 +215,8 @@ class IslandController(private val ctx: AccessibilityService) {
     /**
      * Contorno de la cámara, según la página que se ve en la isla:
      * música/video y descargas = se llena con el avance; temporizador = se borra; cronómetro = estela.
-     * Con varias páginas se divide en tramos fijos (uno por página); el tramo de la página
-     * actual se llena con su avance.
+     * Con varias páginas se divide en tramos fijos (uno por página); cada tramo muestra el avance
+     * de su página: el actual en color, los demás en blanco semitenue.
      */
     private fun updateTimerRing() {
         if (!::timerRing.isInitialized) return
@@ -309,7 +309,29 @@ class IslandController(private val ctx: AccessibilityService) {
         if (psig != pagesSig) {
             pagesSig = psig
             if (psig.isEmpty()) timerRing.clearSegments()
-            else timerRing.segments(pg.size, active, color)
+            else timerRing.segments(active, color, pg.map { pageFraction(it) })
+        }
+    }
+
+    /** Avance de una página (0 a 1), leído en vivo; 1 si no tiene progreso. */
+    private fun pageFraction(sh: Show): () -> Float {
+        val m = sh.media
+        if (m != null) {
+            val pkg = m.pkg
+            return { IslandBus.media?.takeIf { it.pkg == pkg && it.duration > 0 }?.let { it.livePosition().toFloat() / it.duration } ?: 0f }
+        }
+        val it0 = sh.item ?: return { 1f }
+        val k = it0.key
+        return {
+            val c = IslandBus.ongoing[k] ?: it0
+            when {
+                c.type == ItemType.TIMER && c.showChrono && c.countDown -> {
+                    val total = countdownTotals.getOrPut(c.key + c.chronoWhen) { max(c.chronoWhen - System.currentTimeMillis(), 1000L) }
+                    ((c.chronoWhen - System.currentTimeMillis()).toFloat() / total).coerceIn(0f, 1f)
+                }
+                c.progressMax > 0 -> c.progress.toFloat() / c.progressMax
+                else -> 1f
+            }
         }
     }
 
