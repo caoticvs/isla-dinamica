@@ -601,7 +601,7 @@ class IslandController(private val ctx: AccessibilityService) {
     }
 
     private fun Show.signature(): String = when {
-        media != null -> media.pkg + media.title + media.artist + (media.art?.generationId ?: 0)
+        media != null -> "media:" + media.pkg   // al cambiar de canción se actualiza en su lugar, sin reconstruir
         item != null -> item.type.name + item.title + item.incoming + item.showChrono + item.chronoWhen + item.badge + (if (item.progressMax > 0) item.progress * 20 / item.progressMax else -1)
         else -> key
     }
@@ -1190,7 +1190,22 @@ class IslandController(private val ctx: AccessibilityService) {
                 val wave = WaveView(ctx).apply { color = accent; playing = m.playing }
                 r.addView(art); r.addView(spacer())
                 r.addView(wave, LinearLayout.LayoutParams((inner * 0.78f).toInt(), (inner * 0.62f).toInt()))
-                upd = { shown?.media?.let { wave.playing = it.playing } }
+                var artId = m.art?.generationId ?: -1
+                upd = {
+                    shown?.media?.let { mm ->
+                        wave.playing = mm.playing
+                        // Nueva portada: fundido suave; si aún no llega, se mantiene la anterior
+                        val bmp = mm.art
+                        if (bmp != null && bmp.generationId != artId) {
+                            artId = bmp.generationId
+                            art.animate().alpha(0.25f).setDuration(120).withEndAction {
+                                art.setImageBitmap(bmp)
+                                art.animate().alpha(1f).setDuration(220).start()
+                            }.start()
+                            if (prefs.b(Prefs.F_ART_COLOR, false)) wave.color = bmp.vividColor()
+                        }
+                    }
+                }
             }
             ItemType.CALL -> {
                 val it = s.item!!

@@ -152,9 +152,15 @@ class NotifListener : NotificationListenerService() {
     }
 
     /** Abre la vista personalizada de la notificación y busca un cronómetro o un texto con la hora. */
-    private fun readCustomTime(n: Notification): Triple<Long?, Boolean, String>? {
+    private fun readCustomTime(n: Notification, pkg: String = ""): Triple<Long?, Boolean, String>? {
         @Suppress("DEPRECATION")
-        val views = listOfNotNull(n.contentView, n.bigContentView)
+        val views = listOfNotNull(n.contentView, n.bigContentView).ifEmpty {
+            // Sin vista propia: usamos la que arma el sistema con la plantilla de la notificación
+            try {
+                val b = Notification.Builder.recoverBuilder(createPackageContext(pkg.ifEmpty { packageName }, CONTEXT_RESTRICTED), n)
+                listOfNotNull(b.createContentView(), b.createBigContentView())
+            } catch (_: Exception) { emptyList() }
+        }
         for (rv in views) {
             try {
                 val root = rv.apply(this, android.widget.FrameLayout(this))
@@ -246,9 +252,14 @@ class NotifListener : NotificationListenerService() {
         var whenMs = n.`when`
         if (!chrono && clockApp && ongoing) {
             // El Reloj dibuja su tiempo en una vista propia: la abrimos y leemos su cronómetro
-            readCustomTime(n)?.let { t ->
+            readCustomTime(n, pkg)?.let { t ->
                 if (t.first != null) { chronoOn = true; whenMs = t.first!!; cd = t.second }
                 else if (t.third.isNotEmpty() && badge.isEmpty()) badge = t.third
+            }
+            // Si no hay cronómetro visible pero la hora de la notificación está en el futuro,
+            // es la hora en que termina el temporizador: cuenta regresiva hasta ahí
+            if (!chronoOn && n.`when` > System.currentTimeMillis() + 1500) {
+                chronoOn = true; whenMs = n.`when`; cd = true
             }
         }
 
