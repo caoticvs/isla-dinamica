@@ -234,7 +234,8 @@ class IslandController(private val ctx: AccessibilityService) {
         val cur = shown
         val item = cur?.item?.let { IslandBus.ongoing[it.key] ?: it }
         val media = cur?.media?.takeIf { prefs.b(Prefs.F_MEDIA) && it.duration > 0 }
-        val kind: String = when {
+        val kind0: String = when {
+            item != null && item.type == ItemType.CHARGING -> "battery"
             item != null && item.type == ItemType.TIMER && item.showChrono -> "timer"
             item != null && item.type == ItemType.TIMER && item.pausedMs >= 0 && item.countDown -> "paused"
             media != null -> "media"
@@ -244,6 +245,8 @@ class IslandController(private val ctx: AccessibilityService) {
             else -> ""
         }
         val pg = if (mode == Mode.COMPACT || open) pages() else emptyList()
+        // Cargando y sin nada más que use el contorno: se llena con el nivel de batería
+        val kind = if (IslandBus.charging && (kind0.isEmpty() || (kind0 == "none" && pg.size <= 1))) "battery" else kind0
         if (kind.isEmpty() || (kind == "none" && pg.size <= 1)) {
             if (timerRingSig.isNotEmpty()) { timerRing.stop(); timerRingSig = ""; pagesSig = "" }
             return
@@ -253,6 +256,7 @@ class IslandController(private val ctx: AccessibilityService) {
         val circle = hole?.second ?: false
         val color = when (kind) {
             "timer", "paused" -> ORANGE
+            "battery" -> GREEN
             "media" -> media?.art?.pastel() ?: baseAccent()
             "dl" -> item?.color?.takeIf { it != 0 && luminance(it) > 0.25 } ?: baseAccent()
             "none" -> when (cur?.type) {
@@ -301,6 +305,7 @@ class IslandController(private val ctx: AccessibilityService) {
                     }
                 }
                 "cal" -> timerRing.progress(color) { 1f }
+                "battery" -> timerRing.progress(color) { IslandBus.batteryLevel / 100f }
                 "paused" -> {
                     val k = item!!.key
                     timerRing.progress(color) { (IslandBus.ongoing[k] ?: item).let { timerFraction(it) ?: 1f } }

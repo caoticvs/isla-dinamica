@@ -73,6 +73,9 @@ object IslandBus {
     /** Notificaciones recientes que se pueden ver y responder desde el carrusel. */
     val recent = LinkedHashMap<String, IslandItem>()
     var media: MediaInfo? = null
+    /** Estado del cargador y nivel de batería (0-100). */
+    @Volatile var charging = false
+    @Volatile var batteryLevel = 0
     /** Ícono pequeño (monocromo) de la notificación de música de cada app. */
     val mediaIcons = HashMap<String, Drawable>()
 

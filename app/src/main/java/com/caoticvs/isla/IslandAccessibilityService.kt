@@ -31,6 +31,11 @@ class IslandAccessibilityService : AccessibilityService() {
                 Intent.ACTION_BATTERY_CHANGED -> {
                     val level = levelOf(i)
                     val plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+                    if (plugged != IslandBus.charging || level != IslandBus.batteryLevel) {
+                        IslandBus.charging = plugged
+                        IslandBus.batteryLevel = level
+                        IslandBus.changed()
+                    }
                     if (!plugged && level in 1..15 && !lowWarned && prefs.b(Prefs.F_LOWBAT)) {
                         lowWarned = true
                         IslandBus.pushTransient(
