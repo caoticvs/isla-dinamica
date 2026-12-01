@@ -459,6 +459,8 @@ class MainActivity : Activity() {
         val s = card()
         toggle(s, "Colores Material You", Prefs.F_MY, desc = if (Build.VERSION.SDK_INT >= 31)
             "Toma los colores de tu fondo de pantalla, como el resto del sistema" else "Requiere Android 12 o superior")
+        toggle(s, "Isla transparente", Prefs.F_TRANSPARENT, def = false,
+            desc = "Sin fondo negro en la isla compacta: solo se ven sus elementos y el contorno. Al abrirla, la tarjeta sigue siendo sólida para leerse bien")
         swatches(s, "Color de la isla", Prefs.COLOR, 0xFF000000.toInt(), listOf(
             0xFF000000.toInt(), 0xFF1C1C1E.toInt(), 0xFF0B1A33.toInt(), 0xFF22103A.toInt(), 0xFF0E2A1E.toInt(), 0xFF3A0E14.toInt()
         ))

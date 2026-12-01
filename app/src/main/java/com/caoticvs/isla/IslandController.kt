@@ -373,7 +373,7 @@ class IslandController(private val ctx: AccessibilityService) {
             prefs.sp.edit().remove(Prefs.X).remove(Prefs.Y).putBoolean("pos_v3", true).apply()
         }
         landscape = ctx.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        bg.setColor(prefs.color)
+        bg.setColor(islandColor(mode))
         // La ventana es un lienzo transparente; la isla crece por dentro (sin tironeos al animar)
         win = FrameLayout(ctx).apply { clipChildren = false }
         root = FrameLayout(ctx).apply {
@@ -472,7 +472,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
 
     private fun applyGeometry() {
-        bg.setColor(prefs.color)
+        bg.setColor(islandColor(mode))
         // La isla se centra sola sobre la cámara; los ajustes de posición son un ajuste fino
         val hole = systemHole()
         lp.x = (hole?.let { (it.centerX() - screenW / 2f).toInt() } ?: 0) + dp(prefs.xDp)
@@ -780,10 +780,23 @@ class IslandController(private val ctx: AccessibilityService) {
         safeUpdate()
         updateTouchWindow(newMode, even(w), hh)
 
+        // Fondo: negro (o el color elegido); transparente en compacto si así se configuró.
+        // Al abrir se vuelve sólido de inmediato; al cerrar, recién cuando termina de encogerse.
+        val target = islandColor(newMode)
+        h.removeCallbacks(applyBg)
+        if (Color.alpha(target) == 0 && prevMode == Mode.EXPANDED) h.postDelayed(applyBg, prefs.animMs.toLong())
+        else bg.setColor(target)
+
         animateTo(w, hh, radiusFor(w, hh, wide))
     }
 
     private fun even(v: Int) = max(2, v - (v and 1))
+
+    /** Color de fondo de la isla según el modo (la tarjeta abierta siempre es sólida para leerse bien). */
+    private fun islandColor(m: Mode): Int =
+        if (prefs.b(Prefs.F_TRANSPARENT, false) && m != Mode.EXPANDED && m != Mode.PEEK) Color.TRANSPARENT else prefs.color
+
+    private val applyBg = Runnable { bg.setColor(islandColor(mode)) }
 
     private fun setIslandSize(w: Int, h: Int) {
         val p = root.layoutParams as FrameLayout.LayoutParams
