@@ -56,7 +56,7 @@ class Prefs(context: Context) {
     val enabled get() = b(ENABLED)
     val widthDp get() = i(W, 96)
     val heightDp get() = i(H, 32)
-    val yDp get() = i(Y, 8)
+    val yDp get() = i(Y, 0)
     val xDp get() = i(X, 0)
     val roundPct get() = i(ROUND, 100)
     val compactExtraDp get() = i(COMPACT_EXTRA, 110)

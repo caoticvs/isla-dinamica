@@ -368,6 +368,10 @@ class IslandController(private val ctx: AccessibilityService) {
         if (!prefs.sp.contains("anim_v2")) {
             prefs.sp.edit().remove(Prefs.BOUNCE).remove(Prefs.ANIM).putBoolean("anim_v2", true).apply()
         }
+        // Una sola vez: la posición pasa a ser un ajuste fino respecto de la cámara
+        if (!prefs.sp.contains("pos_v3")) {
+            prefs.sp.edit().remove(Prefs.X).remove(Prefs.Y).putBoolean("pos_v3", true).apply()
+        }
         landscape = ctx.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         bg.setColor(prefs.color)
         // La ventana es un lienzo transparente; la isla crece por dentro (sin tironeos al animar)
@@ -443,7 +447,7 @@ class IslandController(private val ctx: AccessibilityService) {
     }
 
     fun stop() {
-        AudioLevels.stop()
+        AudioLevels.want(false)
         h.removeCallbacksAndMessages(null)
         IslandBus.unlisten(busListener)
         prefs.sp.unregisterOnSharedPreferenceChangeListener(prefListener)
@@ -469,8 +473,10 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private fun applyGeometry() {
         bg.setColor(prefs.color)
-        lp.x = dp(prefs.xDp)
-        lp.y = dp(prefs.yDp)
+        // La isla se centra sola sobre la cámara; los ajustes de posición son un ajuste fino
+        val hole = systemHole()
+        lp.x = (hole?.let { (it.centerX() - screenW / 2f).toInt() } ?: 0) + dp(prefs.xDp)
+        lp.y = (hole?.let { (it.centerY() - compactH / 2f).toInt() } ?: dp(8)) + dp(prefs.yDp)
         lp.width = even(screenW)
         lp.height = canvasH
         if (::tlp.isInitialized) {
@@ -627,12 +633,13 @@ class IslandController(private val ctx: AccessibilityService) {
         }
     }
 
-    /** Enciende el analizador de audio solo mientras se ve la música sonando. */
+    /** El analizador de audio solo trabaja mientras se ve la música sonando (y si está activado). */
     private fun updateAudioLevels() {
-        val want = prefs.b(Prefs.F_REACTIVE, false) &&
+        AudioLevels.want(
+            prefs.b(Prefs.F_REACTIVE, false) &&
                 ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
                 shown?.media?.playing == true && (mode == Mode.COMPACT || mode == Mode.EXPANDED) && !hiddenNow()
-        if (want) AudioLevels.start() else AudioLevels.stop()
+        )
     }
 
     private fun tick() {

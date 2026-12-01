@@ -37,7 +37,7 @@ class WaveView(context: Context) : View(context) {
         val live = playing && AudioLevels.fresh()
         for (i in 0 until n) {
             val amp = when {
-                live -> 0.18f + 0.82f * AudioLevels.levels[i]          // al ritmo real de la música
+                live -> 0.18f + 0.82f * AudioLevels.levels[i]          // al ritmo real de la música (opcional)
                 playing -> 0.25f + 0.75f * abs(sin(t * speeds[i] / 3f + phases[i]))
                 else -> 0.18f
             }

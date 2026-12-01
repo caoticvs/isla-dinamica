@@ -181,7 +181,10 @@ class MainActivity : Activity() {
         parent.addView(row)
     }
 
-    /** Ondas al ritmo de la música: necesita el permiso de audio para usar el analizador del sistema. */
+    private var reactiveSwitch: Switch? = null
+    private var reactiveStatus: TextView? = null
+
+    /** Ondas al ritmo de la música (opcional): avisa del gasto de batería y pide el permiso de audio. */
     private fun reactiveToggle(parent: LinearLayout) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -190,28 +193,45 @@ class MainActivity : Activity() {
         }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(text("Ondas al ritmo de la música", 15.5f))
-        col.addView(text("Analiza el sonido que sale del teléfono para mover las barras. No graba nada ni usa el micrófono, pero Android pide el permiso de audio para permitirlo.", 12.5f, GREY).apply { setPadding(0, dp(2), dp(8), 0) })
+        col.addView(text("Consume más batería mientras suena música. Analiza el sonido que sale del teléfono; no graba ni usa el micrófono, pero Android pide el permiso de audio.", 12.5f, GREY).apply { setPadding(0, dp(2), dp(8), 0) })
+        reactiveStatus = text("", 12.5f, ACCENT).apply { setPadding(0, dp(4), dp(8), 0) }
+        col.addView(reactiveStatus)
         val granted = { checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
-        reactiveSwitch = Switch(this).apply {
+        val sw = Switch(this).apply {
             isChecked = prefs.b(Prefs.F_REACTIVE, false) && granted()
             val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
             thumbTintList = android.content.res.ColorStateList(states, intArrayOf(pal.onPrimary, pal.outline))
             trackTintList = android.content.res.ColorStateList(states, intArrayOf(pal.primary, if (pal.dark) pal.n1_800 else pal.n1_100))
             trackTintMode = android.graphics.PorterDuff.Mode.SRC
-            setOnCheckedChangeListener { sw, v ->
-                if (v && !granted()) {
-                    sw.isChecked = false
-                    requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 8)
-                } else prefs.put(Prefs.F_REACTIVE, v)
-            }
         }
+        sw.setOnCheckedChangeListener { b, v ->
+            if (!v) { prefs.put(Prefs.F_REACTIVE, false); return@setOnCheckedChangeListener }
+            if (prefs.b(Prefs.F_REACTIVE, false)) return@setOnCheckedChangeListener
+            b.isChecked = false
+            AlertDialog.Builder(this)
+                .setTitle("Ondas al ritmo de la música")
+                .setMessage("Esta opción gasta más batería mientras suena música, porque analiza el sonido todo el tiempo. ¿La activas?")
+                .setPositiveButton("Activar") { _, _ ->
+                    if (granted()) { prefs.put(Prefs.F_REACTIVE, true); b.isChecked = true }
+                    else requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 8)
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        }
+        reactiveSwitch = sw
         row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(reactiveSwitch)
-        row.setOnClickListener { reactiveSwitch?.toggle() }
+        row.addView(sw)
+        row.setOnClickListener { sw.toggle() }
         parent.addView(row)
+        refreshReactiveStatus()
     }
 
-    private var reactiveSwitch: Switch? = null
+    /** Muestra si el analizador está recibiendo la música (se actualiza cada segundo). */
+    private fun refreshReactiveStatus() {
+        val tv = reactiveStatus ?: return
+        tv.text = if (!prefs.b(Prefs.F_REACTIVE, false)) "" else "Estado: " + AudioLevels.status
+        tv.postDelayed({ if (!isFinishing) refreshReactiveStatus() }, 1000)
+    }
 
     /** Fila que muestra la opción elegida y abre una lista para cambiarla. */
     private fun choice(parent: LinearLayout, title: String, key: String, def: Int, options: List<String>) {
@@ -338,8 +358,11 @@ class MainActivity : Activity() {
         })
         slider(g, "Ancho", Prefs.W, 40, 220, 96, " dp")
         slider(g, "Alto", Prefs.H, 18, 60, 32, " dp")
-        slider(g, "Posición vertical", Prefs.Y, 0, 80, 8, " dp")
-        slider(g, "Posición horizontal", Prefs.X, -180, 180, 0, " dp")
+        slider(g, "Ajuste vertical", Prefs.Y, -30, 30, 0, " dp")
+        slider(g, "Ajuste horizontal", Prefs.X, -60, 60, 0, " dp")
+        g.addView(text("La isla se centra sola sobre la cámara. En 0 queda centrada; muévelos solo si quieres corregirla un poco.", 12.5f, GREY).apply {
+            setPadding(0, 0, 0, dp(6))
+        })
         slider(g, "Ancho extra con actividad", Prefs.COMPACT_EXTRA, 40, 240, 110, " dp")
         slider(g, "Redondez", Prefs.ROUND, 0, 100, 100, " %")
 
