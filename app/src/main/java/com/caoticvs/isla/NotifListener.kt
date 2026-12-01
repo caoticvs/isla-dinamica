@@ -68,13 +68,22 @@ class NotifListener : NotificationListenerService() {
         refreshMedia()
     }
 
+    private val mediaHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val clearMedia = Runnable { IslandBus.setMedia(null) }
+
     private fun refreshMedia() {
         if (!::prefs.isInitialized) prefs = Prefs(this)
         val bl = prefs.blacklist
         val candidates = controllers.filter { it.packageName !in bl && it.metadata != null }
-        val c = candidates.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+        val c = candidates.firstOrNull { (it.playbackState?.state ?: -1) in ACTIVE_STATES }
             ?: candidates.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PAUSED }
-        if (c == null) { IslandBus.setMedia(null); return }
+        if (c == null) {
+            // Al cambiar de canción la música "desaparece" un instante: esperamos antes de quitarla
+            mediaHandler.removeCallbacks(clearMedia)
+            if (IslandBus.media != null) mediaHandler.postDelayed(clearMedia, 1500) else IslandBus.setMedia(null)
+            return
+        }
+        mediaHandler.removeCallbacks(clearMedia)
         val md = c.metadata!!
         val st = c.playbackState
         val art: Bitmap? = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
@@ -92,7 +101,7 @@ class NotifListener : NotificationListenerService() {
                 title = title,
                 artist = artist,
                 art = art,
-                playing = st?.state == PlaybackState.STATE_PLAYING,
+                playing = (st?.state ?: -1) in ACTIVE_STATES,
                 duration = md.getLong(MediaMetadata.METADATA_KEY_DURATION),
                 position = st?.position ?: 0L,
                 positionTime = st?.lastPositionUpdateTime ?: SystemClock.elapsedRealtime(),
@@ -122,6 +131,14 @@ class NotifListener : NotificationListenerService() {
 
     companion object {
         var instance: NotifListener? = null
+
+        /** Estados que cuentan como "sonando" (incluye los pasos intermedios al cambiar de canción). */
+        private val ACTIVE_STATES = setOf(
+            PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING, PlaybackState.STATE_CONNECTING,
+            PlaybackState.STATE_SKIPPING_TO_NEXT, PlaybackState.STATE_SKIPPING_TO_PREVIOUS,
+            PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM, PlaybackState.STATE_FAST_FORWARDING,
+            PlaybackState.STATE_REWINDING
+        )
 
         /** Resumen técnico de las notificaciones en curso, para diagnosticar apps que no se ven bien. */
         fun dump(): String {
