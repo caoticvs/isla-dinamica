@@ -107,7 +107,12 @@ class NotifListener : NotificationListenerService() {
                 position = st?.position ?: 0L,
                 positionTime = st?.lastPositionUpdateTime ?: SystemClock.elapsedRealtime(),
                 speed = if ((st?.playbackSpeed ?: 0f) > 0f) st!!.playbackSpeed else 1f,
-                explicit = md.getLong("android.media.IS_EXPLICIT") == 1L
+                explicit = md.getLong("android.media.IS_EXPLICIT") == 1L,
+                origin = if (SiteIcons.isBrowser(c.packageName))
+                    IslandBus.mediaOrigins[c.packageName]
+                        ?: SiteIcons.domainIn(md.getString(MediaMetadata.METADATA_KEY_ALBUM))
+                        ?: SiteIcons.domainIn(md.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE))
+                else null
             )
         )
     }
@@ -271,6 +276,13 @@ class NotifListener : NotificationListenerService() {
         // La música va por el reproductor, no por la notificación
         if (ex.containsKey(Notification.EXTRA_MEDIA_SESSION)) {
             try { n.smallIcon?.loadDrawable(createPackageContext(pkg, 0))?.let { IslandBus.mediaIcons[pkg] = it } } catch (_: Exception) { }
+            // En un navegador, la notificación dice de qué sitio viene ("youtube.com")
+            if (SiteIcons.isBrowser(pkg)) {
+                val d = SiteIcons.domainIn(ex.getCharSequence(Notification.EXTRA_SUB_TEXT))
+                    ?: SiteIcons.domainIn(ex.getCharSequence(Notification.EXTRA_INFO_TEXT))
+                    ?: SiteIcons.domainIn(ex.getCharSequence(Notification.EXTRA_TEXT))
+                if (d != null && IslandBus.mediaOrigins[pkg] != d) { IslandBus.mediaOrigins[pkg] = d; refreshMedia() }
+            }
             return
         }
 

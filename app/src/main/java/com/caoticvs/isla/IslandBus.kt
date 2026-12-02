@@ -51,7 +51,9 @@ data class MediaInfo(
     val position: Long,
     val positionTime: Long,
     val speed: Float,
-    val explicit: Boolean = false
+    val explicit: Boolean = false,
+    /** Sitio que suena en un navegador ("youtube.com"), si aplica. */
+    val origin: String? = null
 ) {
     /** Posición estimada en este instante. */
     fun livePosition(): Long {
@@ -78,6 +80,8 @@ object IslandBus {
     @Volatile var batteryLevel = 0
     /** Ícono pequeño (monocromo) de la notificación de música de cada app. */
     val mediaIcons = HashMap<String, Drawable>()
+    /** Sitio que está sonando en cada navegador (por paquete del navegador). */
+    val mediaOrigins = HashMap<String, String>()
 
     fun listen(l: () -> Unit) { listeners.add(l) }
     fun unlisten(l: () -> Unit) { listeners.remove(l) }

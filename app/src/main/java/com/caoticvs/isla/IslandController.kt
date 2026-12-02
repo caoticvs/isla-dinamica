@@ -1126,6 +1126,10 @@ class IslandController(private val ctx: AccessibilityService) {
             includeFontPadding = false
         }
 
+    /** Ícono del sitio si la música viene de un navegador (YouTube, SoundCloud…); si no, null. */
+    private fun siteIcon(m: MediaInfo): Drawable? =
+        m.origin?.let { SiteIcons.get(ctx, it) { IslandBus.changed() } }
+
     private fun appIcon(pkg: String): Drawable? = try { ctx.packageManager.getApplicationIcon(pkg) } catch (_: Exception) { null }
 
     private fun img(d: Drawable?, size: Int, radius: Float = size / 2f): ImageView = ImageView(ctx).apply {
@@ -1282,7 +1286,8 @@ class IslandController(private val ctx: AccessibilityService) {
         when (s.type) {
             ItemType.MEDIA -> {
                 val m = s.media!!
-                val art = img(m.art?.let { android.graphics.drawable.BitmapDrawable(ctx.resources, it) } ?: appIcon(m.pkg), inner, inner / 2f * 0.6f)
+                val art = img(m.art?.let { android.graphics.drawable.BitmapDrawable(ctx.resources, it) } ?: siteIcon(m) ?: appIcon(m.pkg), inner, inner / 2f * 0.6f)
+                var usingSite = m.art == null && siteIcon(m) != null
                 val wave = WaveView(ctx).apply { color = accent; playing = m.playing }
                 r.addView(art); r.addView(spacer())
                 r.addView(wave, LinearLayout.LayoutParams((inner * 0.78f).toInt(), (inner * 0.62f).toInt()))
@@ -1292,6 +1297,8 @@ class IslandController(private val ctx: AccessibilityService) {
                         wave.playing = mm.playing
                         // Nueva portada: fundido suave; si aún no llega, se mantiene la anterior
                         val bmp = mm.art
+                        // Sin portada: el ícono del sitio cuando termine de cargarse
+                        if (bmp == null && !usingSite) siteIcon(mm)?.let { art.setImageDrawable(it); usingSite = true }
                         if (bmp != null && bmp.generationId != artId) {
                             artId = bmp.generationId
                             art.animate().alpha(0.25f).setDuration(120).withEndAction {
@@ -1511,7 +1518,8 @@ class IslandController(private val ctx: AccessibilityService) {
         var tone: Int
         val upd: () -> Unit = upd@{
             val mm = shown?.media ?: return@upd
-            val sig = mm.pkg + mm.title + mm.artist + (mm.art?.generationId ?: 0)
+            val site = siteIcon(mm)
+            val sig = mm.pkg + mm.title + mm.artist + (mm.art?.generationId ?: 0) + (site != null)
             if (sig != lastSig) {
                 lastSig = sig
                 title.text = mm.title
@@ -1525,7 +1533,10 @@ class IslandController(private val ctx: AccessibilityService) {
                 appBg.setColor(tone)
                 chipBg.setColor(tone); chipIcon.color = onTone; chipText.setTextColor(onTone)
                 val small = IslandBus.mediaIcons[mm.pkg]
-                if (small != null) { appCircle.setImageDrawable(small.constantState?.newDrawable()?.mutate() ?: small); appCircle.setColorFilter(onTone) }
+                if (site != null) {
+                    // Música del navegador: el ícono de la pestaña (YouTube, SoundCloud…) en lugar del navegador
+                    appCircle.setImageDrawable(site); appCircle.clearColorFilter(); appCircle.setPadding(0, 0, 0, 0); appCircle.roundCorners(dpf(12f))
+                } else if (small != null) { appCircle.setImageDrawable(small.constantState?.newDrawable()?.mutate() ?: small); appCircle.setColorFilter(onTone) }
                 else { appCircle.setImageDrawable(appIcon(mm.pkg)); appCircle.clearColorFilter(); appCircle.setPadding(0, 0, 0, 0); appCircle.roundCorners(dpf(12f)) }
                 lastOut = ""
             }
