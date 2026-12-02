@@ -73,6 +73,10 @@ class NotifListener : NotificationListenerService() {
     private val mediaHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val clearMedia = Runnable { IslandBus.setMedia(null) }
 
+    private fun hasMediaNotification(pkg: String): Boolean = try {
+        activeNotifications?.any { it.packageName == pkg && it.notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION) } == true
+    } catch (_: Exception) { true }
+
     /** Sitio que suena en un navegador, leído directo de su notificación de reproducción vigente. */
     private fun originFromShade(pkg: String, token: android.media.session.MediaSession.Token, title: String): String? = try {
         // Un navegador puede tener varias pestañas con su notificación: se usa la de la sesión que suena
@@ -95,7 +99,11 @@ class NotifListener : NotificationListenerService() {
     private fun refreshMedia() {
         if (!::prefs.isInitialized) prefs = Prefs(this)
         val bl = prefs.blacklist
-        val candidates = controllers.filter { it.packageName !in bl && it.metadata != null }
+        val candidates = controllers.filter {
+            it.packageName !in bl && it.metadata != null &&
+                // Un navegador deja la sesión abierta aunque ya no haya video: se exige su notificación de reproducción
+                (!SiteIcons.isBrowser(it.packageName) || hasMediaNotification(it.packageName))
+        }
         val c = candidates.firstOrNull { (it.playbackState?.state ?: -1) in ACTIVE_STATES }
             ?: candidates.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PAUSED }
         if (c == null) {
@@ -146,6 +154,7 @@ class NotifListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         recount()
+        if (SiteIcons.isBrowser(sbn.packageName) && sbn.notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) refreshMedia()
         IslandBus.removeOngoing(sbn.key)
     }
 
@@ -308,7 +317,8 @@ class NotifListener : NotificationListenerService() {
                 val d = SiteIcons.domainIn(ex.getCharSequence(Notification.EXTRA_SUB_TEXT))
                     ?: SiteIcons.domainIn(ex.getCharSequence(Notification.EXTRA_INFO_TEXT))
                     ?: SiteIcons.domainIn(ex.getCharSequence(Notification.EXTRA_TEXT))
-                if (d != null && IslandBus.mediaOrigins[pkg] != d) { IslandBus.mediaOrigins[pkg] = d; refreshMedia() }
+                if (d != null) IslandBus.mediaOrigins[pkg] = d
+                refreshMedia()
             }
             return
         }

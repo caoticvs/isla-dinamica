@@ -1290,9 +1290,9 @@ class IslandController(private val ctx: AccessibilityService) {
         when (s.type) {
             ItemType.MEDIA -> {
                 val m = s.media!!
-                // Música del navegador: siempre el ícono de la pestaña (nunca la miniatura del video);
-                // en apps normales, la portada
-                val fromBrowser = SiteIcons.isBrowser(m.pkg)
+                // Navegador: la miniatura si el sitio la manda (videos de YouTube); si no, el ícono de la pestaña.
+                // Con la opción "siempre el ícono", nunca la miniatura. En apps normales, la portada.
+                val fromBrowser = SiteIcons.isBrowser(m.pkg) && (m.art == null || prefs.b(Prefs.F_TAB_ICON, false))
                 val art = img(if (fromBrowser) (siteIcon(m) ?: appIcon(m.pkg))
                     else (m.art?.let { android.graphics.drawable.BitmapDrawable(ctx.resources, it) } ?: appIcon(m.pkg)), inner, inner / 2f * 0.6f)
                 var shownOrigin = if (fromBrowser && siteIcon(m) != null) m.origin else null
@@ -1308,8 +1308,10 @@ class IslandController(private val ctx: AccessibilityService) {
                         val bmp = mm.art
                         // Navegador: el ícono del sitio en cuanto esté listo (y se queda)
                         // (si cambia de pestaña, por ejemplo de una radio a YouTube, cambia el ícono)
-                        if (fromBrowser && mm.origin != null && mm.origin != shownOrigin) siteIcon(mm)?.let { art.setImageDrawable(it); shownOrigin = mm.origin }
-                        if (!fromBrowser && bmp != null && bmp.generationId != artId) {
+                        val iconMode = SiteIcons.isBrowser(mm.pkg) && (bmp == null || prefs.b(Prefs.F_TAB_ICON, false))
+                        if (iconMode && mm.origin != null && mm.origin != shownOrigin) siteIcon(mm)?.let { art.setImageDrawable(it); shownOrigin = mm.origin; artId = -1 }
+                        if (!iconMode && bmp != null && bmp.generationId != artId) {
+                            shownOrigin = null
                             artId = bmp.generationId
                             art.animate().alpha(0.25f).setDuration(120).withEndAction {
                                 art.setImageBitmap(bmp)

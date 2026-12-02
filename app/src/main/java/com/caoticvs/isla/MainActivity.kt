@@ -436,6 +436,8 @@ class MainActivity : Activity() {
         toggle(f, "Notificaciones", Prefs.F_NOTIF, desc = "WhatsApp, mensajes, correos…")
         toggle(f, "Responder desde la isla", Prefs.F_REPLY, desc = "Escribe la respuesta sin abrir la app")
         reactiveToggle(f)
+        toggle(f, "Navegador: siempre el ícono de la pestaña", Prefs.F_TAB_ICON, def = false,
+            desc = "Apagado: muestra la miniatura del video cuando el sitio la manda (YouTube) y el ícono de la pestaña cuando no (radios)")
         toggle(f, "Música", Prefs.F_MEDIA, desc = "Portada, ondas, controles y barra de progreso. Desliza a los lados para cambiar de canción")
         toggle(f, "Llamadas", Prefs.F_CALL, desc = "Contestar, colgar y duración de la llamada")
         toggle(f, "Temporizadores y cronómetros", Prefs.F_TIMER, desc = "Del reloj, grabadoras, navegación…")
