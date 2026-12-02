@@ -1127,8 +1127,19 @@ class IslandController(private val ctx: AccessibilityService) {
         }
 
     /** "Sonando", ignorando pausas de una fracción de segundo (transmisiones en vivo que cargan). */
-    private fun steadyPlaying(m: MediaInfo): Boolean =
-        m.playing || SystemClock.elapsedRealtime() - lastPlayingAt < 2000
+    private fun steadyPlaying(m: MediaInfo): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        // Los navegadores a veces siguen diciendo "reproduciendo" sin que suene nada:
+        // se confirma con Android que de verdad sale audio
+        if (SiteIcons.isBrowser(m.pkg)) {
+            if (audioManager.isMusicActive) lastAudioAt = now
+            else if (now - lastAudioAt > 2500) return false
+        }
+        return m.playing || now - lastPlayingAt < 2000
+    }
+
+    private val audioManager by lazy { ctx.getSystemService(android.media.AudioManager::class.java) }
+    private var lastAudioAt = 0L
 
     /** Ícono del sitio si la música viene de un navegador (YouTube, SoundCloud…); si no, null. */
     private fun siteIcon(m: MediaInfo): Drawable? =
@@ -1296,7 +1307,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 val art = img(if (fromBrowser) (siteIcon(m) ?: appIcon(m.pkg))
                     else (m.art?.let { android.graphics.drawable.BitmapDrawable(ctx.resources, it) } ?: appIcon(m.pkg)), inner, inner / 2f * 0.6f)
                 var shownOrigin = if (fromBrowser && siteIcon(m) != null) m.origin else null
-                val wave = WaveView(ctx).apply { color = accent; playing = m.playing }
+                val wave = WaveView(ctx).apply { color = accent; playing = steadyPlaying(m) }
                 r.addView(art); r.addView(spacer())
                 r.addView(wave, LinearLayout.LayoutParams((inner * 0.78f).toInt(), (inner * 0.62f).toInt()))
                 var artId = m.art?.generationId ?: -1
@@ -1511,7 +1522,7 @@ class IslandController(private val ctx: AccessibilityService) {
             LinearLayout.LayoutParams(dp(36), dp(36)))
         val seek = SquigglyProgress(ctx).apply {
             strokeDp = 2.6f; amplitudeDp = 2.4f; wavelengthDp = 26f; thumbW = 3.2f; thumbH = 17f; restAlpha = 95
-            color = Color.WHITE; playing = m0.playing
+            color = Color.WHITE; playing = steadyPlaying(m0)
         }
         var dragging = false
         seek.onDrag = { d -> dragging = d; lastTouch = SystemClock.elapsedRealtime() }
