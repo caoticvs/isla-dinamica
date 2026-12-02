@@ -86,6 +86,37 @@ class IslandController(private val ctx: AccessibilityService) {
     private val busListener: () -> Unit = { render() }
     private var screenOn = true
 
+    private var shadeOpen = false
+
+    /** Panel de notificaciones abierto: la isla y sus contornos se desvanecen y dejan de recibir toques. */
+    fun setShadeOpen(open: Boolean) {
+        if (open == shadeOpen || !::win.isInitialized) return
+        shadeOpen = open
+        val a = if (open) 0f else 1f
+        val d = if (open) 220L else 380L
+        // Se encoge hacia la cámara y se desvanece (como al cerrar una notificación); al volver, crece con un rebote
+        win.pivotX = win.width / 2f
+        win.pivotY = curH / 2f
+        win.animate().cancel()
+        if (open) {
+            win.animate().alpha(0f).scaleX(0.55f).scaleY(0.4f).setDuration(d)
+                .setInterpolator(android.view.animation.PathInterpolator(0.3f, 0f, 0.8f, 0.15f)).start()
+        } else {
+            win.scaleX = 0.7f; win.scaleY = 0.6f
+            win.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(d)
+                .setInterpolator(OvershootInterpolator(1.4f)).start()
+        }
+        if (::timerRing.isInitialized) timerRing.animate().alpha(a).setDuration(d).withEndAction { timerRing.invalidate() }.start()
+        if (::ringView.isInitialized) ringView.animate().alpha(a).setDuration(d).start()
+        if (open) {
+            if (mode == Mode.EXPANDED) collapse()
+            updateTouchWindow(Mode.HIDDEN, 1, 1)
+        } else {
+            timerRing.tag = null
+            render(force = true)
+        }
+    }
+
     /** La pantalla se apagó o se encendió: se pausa todo el trabajo de fondo mientras está apagada. */
     fun setScreenOn(on: Boolean) {
         if (on == screenOn) return
@@ -236,7 +267,7 @@ class IslandController(private val ctx: AccessibilityService) {
         if (!::timerRing.isInitialized) return
         // Mientras la isla está abierta, el contorno se esconde; vuelve al cerrarla
         val open = mode == Mode.EXPANDED || mode == Mode.PEEK
-        val targetAlpha = if (open) 0f else 1f
+        val targetAlpha = if (open || shadeOpen) 0f else 1f
         if (timerRing.alpha != targetAlpha && timerRing.tag != targetAlpha) {
             timerRing.tag = targetAlpha
             timerRing.animate().alpha(targetAlpha).setDuration(if (open) 120 else 260)
@@ -854,7 +885,7 @@ class IslandController(private val ctx: AccessibilityService) {
     /** La ventana táctil copia la forma final de la isla; invisible, así que no hay saltos. */
     private fun updateTouchWindow(m: Mode, w: Int, h: Int) {
         if (!::tlp.isInitialized) return
-        val touchable = when (m) {
+        val touchable = if (shadeOpen) false else when (m) {
             Mode.EXPANDED, Mode.HIDDEN -> false
             Mode.IDLE -> prefs.b(Prefs.F_TAP_SHADE)
             else -> true

@@ -78,7 +78,35 @@ class IslandAccessibilityService : AccessibilityService() {
         controller?.onConfigChanged(newConfig)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) { }
+    private var shadeOpen = false
+
+    /**
+     * Detecta el panel de notificaciones: una ventana del sistema (System UI) que ocupa casi toda la pantalla.
+     * Solo se mira el tipo, el tamaño y el paquete de las ventanas, nunca su contenido.
+     */
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val t = event?.eventType ?: return
+        if (t != AccessibilityEvent.TYPE_WINDOWS_CHANGED && t != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val open = try {
+            val screenH = resources.displayMetrics.heightPixels
+            windows.any { w ->
+                if (w.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
+                val r = android.graphics.Rect(); w.getBoundsInScreen(r)
+                if (r.height() < screenH * 0.5f) return@any false
+                val root = w.root
+                val pkg = root?.packageName?.toString()
+                @Suppress("DEPRECATION") root?.recycle()
+                pkg == "com.android.systemui"
+            }
+        } catch (_: Exception) { false }
+        // Con la pantalla bloqueada, la ventana del bloqueo también es del sistema: ahí no cuenta
+        val locked = getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
+        val shade = open && !locked
+        if (shade != shadeOpen) {
+            shadeOpen = shade
+            controller?.setShadeOpen(shade)
+        }
+    }
     override fun onInterrupt() { }
 
     override fun onDestroy() {

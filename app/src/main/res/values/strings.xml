@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Isla Dinámica</string>
-    <string name="accessibility_desc">Permite dibujar la isla dinámica encima de la barra de estado, junto a la cámara. La app no lee ni guarda el contenido de tu pantalla.</string>
+    <string name="accessibility_desc">Permite dibujar la isla dinámica encima de la barra de estado, junto a la cámara, y ocultarla mientras el panel de notificaciones está abierto. Solo revisa qué ventanas del sistema hay en pantalla; no lee ni guarda lo que escribes ni el contenido de tus apps.</string>
 </resources>
