@@ -1126,6 +1126,10 @@ class IslandController(private val ctx: AccessibilityService) {
             includeFontPadding = false
         }
 
+    /** "Sonando", ignorando pausas de una fracción de segundo (transmisiones en vivo que cargan). */
+    private fun steadyPlaying(m: MediaInfo): Boolean =
+        m.playing || SystemClock.elapsedRealtime() - lastPlayingAt < 2000
+
     /** Ícono del sitio si la música viene de un navegador (YouTube, SoundCloud…); si no, null. */
     private fun siteIcon(m: MediaInfo): Drawable? =
         m.origin?.let { SiteIcons.get(ctx, it) { IslandBus.changed() } }
@@ -1298,7 +1302,8 @@ class IslandController(private val ctx: AccessibilityService) {
                 var artId = m.art?.generationId ?: -1
                 upd = {
                     shown?.media?.let { mm ->
-                        wave.playing = mm.playing
+                        // Las transmisiones en vivo reportan pausas de una fracción de segundo: se ignoran
+                        wave.playing = steadyPlaying(mm)
                         // Nueva portada: fundido suave; si aún no llega, se mantiene la anterior
                         val bmp = mm.art
                         // Navegador: el ícono del sitio en cuanto esté listo (y se queda)
@@ -1575,11 +1580,12 @@ class IslandController(private val ctx: AccessibilityService) {
                     customBox.addView(iv, LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(10) })
                 }
             }
-            seek.playing = mm.playing
-            play.set(if (mm.playing) GlyphView.Kind.PAUSE else GlyphView.Kind.PLAY)
-            if (mm.playing != wasPlaying) {
-                wasPlaying = mm.playing
-                ValueAnimator.ofFloat(playBg.cornerRadius, dpf(if (mm.playing) 16f else 24f)).apply {
+            val playingNow = steadyPlaying(mm)
+            seek.playing = playingNow
+            play.set(if (playingNow) GlyphView.Kind.PAUSE else GlyphView.Kind.PLAY)
+            if (playingNow != wasPlaying) {
+                wasPlaying = playingNow
+                ValueAnimator.ofFloat(playBg.cornerRadius, dpf(if (playingNow) 16f else 24f)).apply {
                     duration = 350; interpolator = OvershootInterpolator(1.4f)
                     addUpdateListener { a -> playBg.cornerRadius = a.animatedValue as Float }
                     start()

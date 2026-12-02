@@ -83,7 +83,8 @@ class NotifListener : NotificationListenerService() {
         val match = mine.firstOrNull { it.notification.extras.getParcelable<android.media.session.MediaSession.Token>(Notification.EXTRA_MEDIA_SESSION) == token }
             // Si el token no coincide (pasa en algunos navegadores), se empareja por el título
             ?: mine.firstOrNull { title.isNotBlank() && it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() == title.trim() }
-            ?: mine.singleOrNull()
+            // Si aún no se puede emparejar (p. ej. el título no llega todavía), la notificación más reciente
+            ?: mine.maxByOrNull { it.postTime }
         match?.notification?.extras?.let { ex ->
             SiteIcons.domainIn(ex.getCharSequence(Notification.EXTRA_SUB_TEXT))
                 ?: SiteIcons.domainIn(ex.getCharSequence(Notification.EXTRA_INFO_TEXT))
