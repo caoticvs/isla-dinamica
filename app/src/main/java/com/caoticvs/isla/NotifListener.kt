@@ -41,6 +41,7 @@ class NotifListener : NotificationListenerService() {
         recount()
         try {
             activeNotifications?.forEach { handle(it, initial = true) }
+            refreshMedia()
         } catch (_: Exception) { }
     }
 
@@ -71,6 +72,17 @@ class NotifListener : NotificationListenerService() {
 
     private val mediaHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val clearMedia = Runnable { IslandBus.setMedia(null) }
+
+    /** Sitio que suena en un navegador, leído directo de su notificación de reproducción vigente. */
+    private fun originFromShade(pkg: String): String? = try {
+        activeNotifications?.firstOrNull {
+            it.packageName == pkg && it.notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
+        }?.notification?.extras?.let { ex ->
+            SiteIcons.domainIn(ex.getCharSequence(Notification.EXTRA_SUB_TEXT))
+                ?: SiteIcons.domainIn(ex.getCharSequence(Notification.EXTRA_INFO_TEXT))
+                ?: SiteIcons.domainIn(ex.getCharSequence(Notification.EXTRA_TEXT))
+        }?.also { IslandBus.mediaOrigins[pkg] = it }
+    } catch (_: Exception) { null }
 
     private fun refreshMedia() {
         if (!::prefs.isInitialized) prefs = Prefs(this)
@@ -109,7 +121,8 @@ class NotifListener : NotificationListenerService() {
                 speed = if ((st?.playbackSpeed ?: 0f) > 0f) st!!.playbackSpeed else 1f,
                 explicit = md.getLong("android.media.IS_EXPLICIT") == 1L,
                 origin = if (SiteIcons.isBrowser(c.packageName))
-                    IslandBus.mediaOrigins[c.packageName]
+                    originFromShade(c.packageName)
+                        ?: IslandBus.mediaOrigins[c.packageName]
                         ?: SiteIcons.domainIn(md.getString(MediaMetadata.METADATA_KEY_ALBUM))
                         ?: SiteIcons.domainIn(md.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE))
                 else null
