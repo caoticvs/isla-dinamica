@@ -102,9 +102,9 @@ class IslandController(private val ctx: AccessibilityService) {
             win.animate().alpha(0f).scaleX(0.55f).scaleY(0.4f).setDuration(d)
                 .setInterpolator(android.view.animation.PathInterpolator(0.3f, 0f, 0.8f, 0.15f)).start()
         } else {
-            win.scaleX = 0.7f; win.scaleY = 0.6f
+            win.scaleX = 0.8f; win.scaleY = 0.75f
             win.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(d)
-                .setInterpolator(OvershootInterpolator(1.4f)).start()
+                .setInterpolator(android.view.animation.PathInterpolator(0.25f, 0.9f, 0.35f, 1.02f)).start()
         }
         if (::timerRing.isInitialized) timerRing.animate().alpha(a).setDuration(d).withEndAction { timerRing.invalidate() }.start()
         if (::ringView.isInitialized) ringView.animate().alpha(a).setDuration(d).start()
@@ -686,6 +686,7 @@ class IslandController(private val ctx: AccessibilityService) {
     }
 
     private var pendingSig = ""
+    private var lastSwitchKey: String? = null
     private var pendingSince = 0L
     private val settleRender = Runnable { render() }
 
@@ -777,6 +778,8 @@ class IslandController(private val ctx: AccessibilityService) {
             }
         }
         val prevMode = mode
+        val sameCompact = newMode == Mode.COMPACT && prevMode == Mode.COMPACT && s?.key != null && s.key == lastSwitchKey
+        lastSwitchKey = s?.key
         mode = newMode
         updater = upd
 
@@ -818,24 +821,28 @@ class IslandController(private val ctx: AccessibilityService) {
                         .setStartDelay((dur * 0.12f).toLong()).setDuration((dur * 0.7f).toLong())
                         .setInterpolator(emphasized).start()
                 }
+                // Mismo contenido que ya se veía: se reemplaza sin repetir la animación
+                sameCompact -> view.alpha = 1f
                 // Isla compacta: los elementos salen desde el centro (la cámara) hacia cada extremo,
                 // creciendo, con un pequeño rebote
                 newMode == Mode.COMPACT && view is ViewGroup && view.childCount >= 2 -> {
                     val delay = if (closing) dur else (dur * 0.35f).toLong()
                     val first = view.getChildAt(0)
                     val last = view.getChildAt(view.childCount - 1)
-                    val dist = dpf(34f)
+                    val dist = dpf(30f)
                     for (i in 0 until view.childCount) {
                         val c = view.getChildAt(i)
-                        c.alpha = 0f; c.scaleX = 0.6f; c.scaleY = 0.6f
+                        c.alpha = 0f; c.scaleX = 0.7f; c.scaleY = 0.7f
                     }
                     first.translationX = dist
                     last.translationX = -dist
+                    // Frenado suave con un rebote muy leve que nunca pasa del borde de la isla
+                    val soft = android.view.animation.PathInterpolator(0.25f, 0.9f, 0.35f, 1.02f)
                     for (i in 0 until view.childCount) {
                         val c = view.getChildAt(i)
                         c.animate().alpha(1f).translationX(0f).scaleX(1f).scaleY(1f)
-                            .setStartDelay(delay).setDuration(440)
-                            .setInterpolator(OvershootInterpolator(1.6f)).start()
+                            .setStartDelay(delay).setDuration(420)
+                            .setInterpolator(soft).start()
                     }
                 }
                 else -> {
