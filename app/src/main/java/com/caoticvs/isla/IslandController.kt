@@ -1777,9 +1777,20 @@ class IslandController(private val ctx: AccessibilityService) {
                 head.addView(img(it.icon, dp(18), dpf(5f)))
                 head.addView(tv(it.appName, 12.5f, grey).apply { setPadding(dp(8), 0, 0, 0) })
                 head.addView(spacer())
-                head.addView(pill("Descartar", btnBg) {
-                    lastTouch = SystemClock.elapsedRealtime()
-                    dismissCurrent()
+                // Botón de cerrar: una X dentro de un círculo
+                head.addView(TextView(ctx).apply {
+                    text = "✕"
+                    setTextColor(pal.islandText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    gravity = Gravity.CENTER
+                    includeFontPadding = false
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(btnBg) }
+                    layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+                    contentDescription = "Descartar"
+                    setOnClickListener {
+                        lastTouch = SystemClock.elapsedRealtime()
+                        dismissCurrent()
+                    }
                 })
                 c.addView(head)
                 val body = row()
