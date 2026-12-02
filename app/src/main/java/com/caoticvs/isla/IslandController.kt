@@ -1290,7 +1290,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 val fromBrowser = m.origin != null
                 val art = img(if (fromBrowser) (siteIcon(m) ?: appIcon(m.pkg))
                     else (m.art?.let { android.graphics.drawable.BitmapDrawable(ctx.resources, it) } ?: appIcon(m.pkg)), inner, inner / 2f * 0.6f)
-                var usingSite = fromBrowser && siteIcon(m) != null
+                var shownOrigin = if (fromBrowser && siteIcon(m) != null) m.origin else null
                 val wave = WaveView(ctx).apply { color = accent; playing = m.playing }
                 r.addView(art); r.addView(spacer())
                 r.addView(wave, LinearLayout.LayoutParams((inner * 0.78f).toInt(), (inner * 0.62f).toInt()))
@@ -1301,7 +1301,8 @@ class IslandController(private val ctx: AccessibilityService) {
                         // Nueva portada: fundido suave; si aún no llega, se mantiene la anterior
                         val bmp = mm.art
                         // Navegador: el ícono del sitio en cuanto esté listo (y se queda)
-                        if (mm.origin != null && !usingSite) siteIcon(mm)?.let { art.setImageDrawable(it); usingSite = true }
+                        // (si cambia de pestaña, por ejemplo de una radio a YouTube, cambia el ícono)
+                        if (mm.origin != null && mm.origin != shownOrigin) siteIcon(mm)?.let { art.setImageDrawable(it); shownOrigin = mm.origin }
                         if (mm.origin == null && bmp != null && bmp.generationId != artId) {
                             artId = bmp.generationId
                             art.animate().alpha(0.25f).setDuration(120).withEndAction {
@@ -1522,7 +1523,7 @@ class IslandController(private val ctx: AccessibilityService) {
         val upd: () -> Unit = upd@{
             val mm = shown?.media ?: return@upd
             val site = siteIcon(mm)
-            val sig = mm.pkg + mm.title + mm.artist + (mm.art?.generationId ?: 0) + (site != null)
+            val sig = mm.pkg + mm.title + mm.artist + (mm.art?.generationId ?: 0) + (site != null) + mm.origin
             if (sig != lastSig) {
                 lastSig = sig
                 title.text = mm.title
