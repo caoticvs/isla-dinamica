@@ -49,6 +49,8 @@ object SiteIcons {
     )
 
     private val memory = HashMap<String, Drawable>()
+    /** Estado de cada ícono, para el diagnóstico. */
+    val status = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val loading = HashSet<String>()
     private val pool = Executors.newSingleThreadExecutor()
 
@@ -75,6 +77,7 @@ object SiteIcons {
             try {
                 val d = ctx.packageManager.getApplicationIcon(pkg)
                 memory[domain] = d
+                status[domain] = "ícono de la app instalada ✓"
                 return d
             } catch (_: Exception) { }
         }
@@ -84,29 +87,46 @@ object SiteIcons {
             BitmapFactory.decodeFile(file.path)?.let {
                 val d = BitmapDrawable(ctx.resources, it)
                 memory[domain] = d
+                status[domain] = "guardado en el teléfono ✓"
                 return d
             }
         }
         // 3) Descargarlo una sola vez
         synchronized(loading) { if (!loading.add(domain)) return null }
+        status[domain] = "descargando…"
         pool.execute {
-            try {
-                val url = URL("https://www.google.com/s2/favicons?domain=" + domain + "&sz=128")
-                val c = url.openConnection() as HttpURLConnection
-                c.connectTimeout = 5000; c.readTimeout = 5000
-                val bmp: Bitmap? = c.inputStream.use { BitmapFactory.decodeStream(it) }
-                c.disconnect()
-                if (bmp != null && bmp.width >= 16) {
-                    file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        memory[domain] = BitmapDrawable(ctx.resources, bmp)
-                        onReady()
+            // Varias fuentes, por si alguna falla
+            val sources = listOf(
+                "https://www.google.com/s2/favicons?domain=$domain&sz=128",
+                "https://icons.duckduckgo.com/ip3/$domain.ico",
+                "https://$domain/apple-touch-icon.png",
+                "https://$domain/favicon.ico"
+            )
+            var errors = ""
+            for (src in sources) {
+                try {
+                    val c = URL(src).openConnection() as HttpURLConnection
+                    c.connectTimeout = 5000; c.readTimeout = 5000
+                    c.instanceFollowRedirects = true
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) IslaDinamica")
+                    val bmp: Bitmap? = c.inputStream.use { BitmapFactory.decodeStream(it) }
+                    c.disconnect()
+                    if (bmp != null && bmp.width >= 16) {
+                        file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        status[domain] = "descargado ✓"
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            memory[domain] = BitmapDrawable(ctx.resources, bmp)
+                            onReady()
+                        }
+                        break
                     }
+                    errors += " · sin imagen"
+                } catch (e: Exception) {
+                    errors += " · " + (e.javaClass.simpleName)
                 }
-            } catch (_: Exception) {
-            } finally {
-                synchronized(loading) { loading.remove(domain) }
             }
+            if (status[domain] == "descargando…") status[domain] = "no se pudo descargar$errors"
+            synchronized(loading) { loading.remove(domain) }
         }
         return null
     }
