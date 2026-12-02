@@ -818,19 +818,24 @@ class IslandController(private val ctx: AccessibilityService) {
                         .setStartDelay((dur * 0.12f).toLong()).setDuration((dur * 0.7f).toLong())
                         .setInterpolator(emphasized).start()
                 }
-                // Isla compacta: los elementos entran desde cada extremo con un pequeño rebote
+                // Isla compacta: los elementos salen desde el centro (la cámara) hacia cada extremo,
+                // creciendo, con un pequeño rebote
                 newMode == Mode.COMPACT && view is ViewGroup && view.childCount >= 2 -> {
                     val delay = if (closing) dur else (dur * 0.35f).toLong()
                     val first = view.getChildAt(0)
                     val last = view.getChildAt(view.childCount - 1)
-                    for (i in 0 until view.childCount) view.getChildAt(i).alpha = 0f
-                    val dist = dpf(18f)
-                    first.translationX = -dist
-                    last.translationX = dist
+                    val dist = dpf(34f)
                     for (i in 0 until view.childCount) {
                         val c = view.getChildAt(i)
-                        c.animate().alpha(1f).translationX(0f).setStartDelay(delay).setDuration(420)
-                            .setInterpolator(OvershootInterpolator(1.8f)).start()
+                        c.alpha = 0f; c.scaleX = 0.6f; c.scaleY = 0.6f
+                    }
+                    first.translationX = dist
+                    last.translationX = -dist
+                    for (i in 0 until view.childCount) {
+                        val c = view.getChildAt(i)
+                        c.animate().alpha(1f).translationX(0f).scaleX(1f).scaleY(1f)
+                            .setStartDelay(delay).setDuration(440)
+                            .setInterpolator(OvershootInterpolator(1.6f)).start()
                     }
                 }
                 else -> {
