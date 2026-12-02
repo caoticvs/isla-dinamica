@@ -527,8 +527,10 @@ class IslandController(private val ctx: AccessibilityService) {
             val key = "media:" + m.pkg
             if (recent && key !in dismissed) out.add(Show(key, ItemType.MEDIA, null, m))
         }
-        IslandBus.ongoing.values.filter { it.type == ItemType.LIVE && !urgentLive(it) }.forEach { out.add(Show(it.key, it.type, it, null)) }
-        IslandBus.ongoing.values.filter { it.type == ItemType.PROGRESS }.forEach { out.add(Show(it.key, it.type, it, null)) }
+        // Descargas y progresos: una sola página por app (la más reciente)
+        IslandBus.ongoing.values.filter { (it.type == ItemType.LIVE && !urgentLive(it)) || it.type == ItemType.PROGRESS }
+            .groupBy { it.pkg }.values.map { g -> g.last() }
+            .forEach { out.add(Show(it.key, it.type, it, null)) }
         if (prefs.b(Prefs.F_RING)) {
             IslandBus.recent.values.reversed().forEach { out.add(Show(it.key, ItemType.NOTIFICATION, it, null)) }
         }
@@ -626,18 +628,39 @@ class IslandController(private val ctx: AccessibilityService) {
         }
 
         if (!force && targetMode == mode && primary?.key == shownKey && primary?.signature() == shown?.signature()) {
+            pendingSig = ""
             shown = primary
             updater?.invoke()
             return
         }
+        // Cambios automáticos (no del usuario): esperar a que se asienten antes de animar,
+        // así los parpadeos (canción que cambia, actualizaciones de la Play Store) no se notan
+        val newSig = targetMode.name + (primary?.key ?: "") + (primary?.signature() ?: "")
+        val immediate = force || mode == Mode.HIDDEN || targetMode == Mode.PEEK || t != null
+        if (!immediate) {
+            val now = SystemClock.elapsedRealtime()
+            if (newSig != pendingSig) {
+                pendingSig = newSig; pendingSince = now
+                h.removeCallbacks(settleRender)
+                h.postDelayed(settleRender, SETTLE_MS)
+                updater?.invoke()
+                return
+            }
+            if (now - pendingSince < SETTLE_MS) { updater?.invoke(); return }
+        }
+        pendingSig = ""
         shown = primary
         shownKey = primary?.key
         switchTo(targetMode, primary)
     }
 
+    private var pendingSig = ""
+    private var pendingSince = 0L
+    private val settleRender = Runnable { render() }
+
     private fun Show.signature(): String = when {
         media != null -> "media:" + media.pkg   // al cambiar de canción se actualiza en su lugar, sin reconstruir
-        item != null -> item.type.name + item.title + item.incoming + item.showChrono + item.chronoWhen + item.badge + (if (item.progressMax > 0) item.progress * 20 / item.progressMax else -1)
+        item != null -> item.type.name + item.incoming   // el resto (tiempo, %, textos) se actualiza en su lugar
         else -> key
     }
 
@@ -1308,10 +1331,20 @@ class IslandController(private val ctx: AccessibilityService) {
                 }
                 r.addView(ri, LinearLayout.LayoutParams(inner + dp(2), inner + dp(2)))
                 r.addView(spacer())
-                r.addView(liveValue(it, col, 13f))
+                // El dato de la derecha se reemplaza en silencio cuando cambia (sin reconstruir la isla)
+                val valueBox = FrameLayout(ctx)
+                r.addView(valueBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                var valueSig = ""
                 upd = {
                     val cur = IslandBus.ongoing[s.key] ?: it
                     ri.fraction = ringFraction(cur)
+                    val pct = if (cur.progressMax > 0) cur.progress * 100 / cur.progressMax else -1
+                    val vs = "" + cur.showChrono + cur.chronoWhen + cur.countDown + cur.badge + pct + cur.pausedMs
+                    if (vs != valueSig) {
+                        valueSig = vs
+                        valueBox.removeAllViews()
+                        valueBox.addView(liveValue(cur, col, 13f))
+                    }
                 }
                 upd()
             }
@@ -1793,6 +1826,9 @@ class IslandController(private val ctx: AccessibilityService) {
     }
 
     companion object {
+        /** Tiempo que un cambio automático debe mantenerse antes de que la isla reaccione. */
+        const val SETTLE_MS = 700L
+
         /** Avisos del propio sistema (batería, ajustes…): no entran al carrusel ni dividen el contorno. */
         val SYSTEM_PKGS = setOf(
             "android", "com.android.systemui", "com.android.settings", "com.google.android.settings.intelligence",
