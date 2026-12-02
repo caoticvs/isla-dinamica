@@ -186,6 +186,9 @@ class NotifListener : NotificationListenerService() {
                 }
                 sb.append("  when=").append(n.`when`).append("\n\n")
             }
+            sb.append("■ Música actual: ").append(IslandBus.media?.pkg ?: "ninguna")
+                .append("  sitio=").append(IslandBus.media?.origin ?: "—")
+                .append("  sitios detectados=").append(IslandBus.mediaOrigins).append("\n")
             if (SiteIcons.status.isNotEmpty()) {
                 sb.append("■ Íconos de sitios\n")
                 SiteIcons.status.forEach { (d, st) -> sb.append("  ").append(d).append(": ").append(st).append("\n") }

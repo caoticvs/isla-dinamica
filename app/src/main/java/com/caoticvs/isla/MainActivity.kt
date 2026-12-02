@@ -359,6 +359,8 @@ class MainActivity : Activity() {
 
     private fun build() {
         list.addView(text("Isla Dinámica", 30f, bold = true))
+        val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" }
+        list.addView(text("Versión $ver", 12.5f, GREY))
         list.addView(text("Todo gratis y sin anuncios. Mientras esta pantalla está abierta, la isla muestra un borde para que la cuadres con tu cámara.", 14f, GREY).apply {
             setPadding(0, dp(6), 0, dp(10))
         })
@@ -628,7 +630,8 @@ class MainActivity : Activity() {
 
     /** Datos de la cámara que informa este teléfono (para ajustar la isla en cada modelo). */
     private fun cameraInfo(): String {
-        val sb = StringBuilder("■ Teléfono: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
+        val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "?" }
+        val sb = StringBuilder("■ Isla Dinámica ").append(ver).append("\n■ Teléfono: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
             .append(" · Android ").append(Build.VERSION.RELEASE).append("\n")
         val dm = resources.displayMetrics
         sb.append("  pantalla=").append(dm.widthPixels).append("x").append(dm.heightPixels)
