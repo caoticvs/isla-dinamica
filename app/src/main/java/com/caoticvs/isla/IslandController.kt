@@ -1036,8 +1036,13 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private fun dismissCurrent() {
         val k = shownKey ?: return
+        // Si es una notificación normal, también se borra del panel del sistema
+        val isNotif = shown?.item?.type == ItemType.NOTIFICATION
+        if (isNotif && !k.startsWith("test")) {
+            try { NotifListener.instance?.cancelNotification(k) } catch (_: Exception) {}
+        }
         if (IslandBus.recent.remove(k) != null) {
-            haptic(); pinnedKey = null; mode = Mode.HIDDEN; shownKey = null; render(force = true); return
+            haptic(); pinnedKey = null; shownKey = null; render(force = true); return
         }
         if (IslandBus.transient.any { it.key == k }) {
             IslandBus.transient.removeAll { it.key == k }
@@ -1047,7 +1052,6 @@ class IslandController(private val ctx: AccessibilityService) {
             h.postDelayed({ dismissed.remove(k) }, 10 * 60_000L)
         }
         haptic()
-        mode = Mode.HIDDEN
         shownKey = null
         render(force = true)
     }
@@ -1079,7 +1083,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 lastTouch = SystemClock.elapsedRealtime()
                 if (abs(vy) > abs(vx)) {
                     if (vy < -600) {
-                        if (mode == Mode.EXPANDED) collapse() else dismissCurrent()
+                        if (mode == Mode.EXPANDED && shown?.item?.type != ItemType.NOTIFICATION) collapse() else dismissCurrent()
                         return true
                     }
                     if (vy > 600 && (mode == Mode.COMPACT || mode == Mode.PEEK)) { expand(); return true }
@@ -1772,6 +1776,11 @@ class IslandController(private val ctx: AccessibilityService) {
                 val head = row()
                 head.addView(img(it.icon, dp(18), dpf(5f)))
                 head.addView(tv(it.appName, 12.5f, grey).apply { setPadding(dp(8), 0, 0, 0) })
+                head.addView(spacer())
+                head.addView(pill("Descartar", btnBg) {
+                    lastTouch = SystemClock.elapsedRealtime()
+                    dismissCurrent()
+                })
                 c.addView(head)
                 val body = row()
                 body.setPadding(0, dp(12), 0, 0)
