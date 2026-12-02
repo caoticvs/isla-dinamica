@@ -850,8 +850,9 @@ class IslandController(private val ctx: AccessibilityService) {
         var flags = baseFlags()
         flags = if (newMode == Mode.EXPANDED) flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
             else flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        val closingToIdle = newMode == Mode.IDLE && prevMode in setOf(Mode.COMPACT, Mode.PEEK, Mode.EXPANDED) && !shadeOpen
         if (newMode == Mode.IDLE && prefs.b(Prefs.HIDE_IDLE, false) && !prefs.calibrate) {
-            root.alpha = 0f
+            if (!closingToIdle) root.alpha = 0f   // si se está cerrando, se oculta al final de la animación
         } else root.animate().alpha(1f).setDuration(120).start()
         focusable = false
         lp.flags = flags
@@ -866,6 +867,26 @@ class IslandController(private val ctx: AccessibilityService) {
         else bg.setColor(target)
 
         animateTo(w, hh, radiusFor(w, hh, wide))
+
+        // Ya no queda nada que mostrar (o se descartó): se encoge hacia la cámara y se desvanece,
+        // como al cerrar una notificación; luego reaparece la píldora de reposo si está visible
+        if (closingToIdle) {
+            val showIdle = !(prefs.b(Prefs.HIDE_IDLE, false) && !prefs.calibrate)
+            win.animate().cancel()
+            win.pivotX = win.width / 2f
+            win.pivotY = curH / 2f
+            win.animate().alpha(0f).scaleX(0.55f).scaleY(0.4f).setDuration(240)
+                .setInterpolator(android.view.animation.PathInterpolator(0.3f, 0f, 0.8f, 0.15f))
+                .withEndAction {
+                    win.scaleX = 1f; win.scaleY = 1f
+                    if (showIdle && !shadeOpen) win.animate().alpha(1f).setDuration(180).start()
+                    else if (!shadeOpen) { root.alpha = 0f; win.alpha = 1f }
+                }.start()
+        } else if (!shadeOpen && (win.alpha < 1f || win.scaleX != 1f)) {
+            // Si algo nuevo llega a mitad de la animación de cierre, la isla vuelve completa
+            win.animate().cancel()
+            win.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(200).start()
+        }
     }
 
     private fun even(v: Int) = max(2, v - (v and 1))
