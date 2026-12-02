@@ -522,7 +522,7 @@ class IslandController(private val ctx: AccessibilityService) {
         val m = IslandBus.media
         if (m != null && prefs.b(Prefs.F_MEDIA)) {
             if (m.playing) lastPlayingAt = SystemClock.elapsedRealtime()
-            val recent = m.playing || SystemClock.elapsedRealtime() - lastPlayingAt < 120_000 ||
+            val recent = m.playing || SystemClock.elapsedRealtime() - lastPlayingAt < PAUSED_LINGER_MS ||
                     (mode == Mode.EXPANDED && shown?.type == ItemType.MEDIA)
             val key = "media:" + m.pkg
             if (recent && key !in dismissed) out.add(Show(key, ItemType.MEDIA, null, m))
@@ -1842,6 +1842,9 @@ class IslandController(private val ctx: AccessibilityService) {
     companion object {
         /** Tiempo que un cambio automático debe mantenerse antes de que la isla reaccione. */
         const val SETTLE_MS = 700L
+
+        /** Cuánto se queda la música en la isla después de pausarla. */
+        const val PAUSED_LINGER_MS = 30_000L
 
         /** Avisos del propio sistema (batería, ajustes…): no entran al carrusel ni dividen el contorno. */
         val SYSTEM_PKGS = setOf(
