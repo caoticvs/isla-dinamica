@@ -1286,8 +1286,9 @@ class IslandController(private val ctx: AccessibilityService) {
         when (s.type) {
             ItemType.MEDIA -> {
                 val m = s.media!!
-                // Música del navegador: siempre el ícono de la pestaña; en apps normales, la portada
-                val fromBrowser = m.origin != null
+                // Música del navegador: siempre el ícono de la pestaña (nunca la miniatura del video);
+                // en apps normales, la portada
+                val fromBrowser = SiteIcons.isBrowser(m.pkg)
                 val art = img(if (fromBrowser) (siteIcon(m) ?: appIcon(m.pkg))
                     else (m.art?.let { android.graphics.drawable.BitmapDrawable(ctx.resources, it) } ?: appIcon(m.pkg)), inner, inner / 2f * 0.6f)
                 var shownOrigin = if (fromBrowser && siteIcon(m) != null) m.origin else null
@@ -1302,8 +1303,8 @@ class IslandController(private val ctx: AccessibilityService) {
                         val bmp = mm.art
                         // Navegador: el ícono del sitio en cuanto esté listo (y se queda)
                         // (si cambia de pestaña, por ejemplo de una radio a YouTube, cambia el ícono)
-                        if (mm.origin != null && mm.origin != shownOrigin) siteIcon(mm)?.let { art.setImageDrawable(it); shownOrigin = mm.origin }
-                        if (mm.origin == null && bmp != null && bmp.generationId != artId) {
+                        if (fromBrowser && mm.origin != null && mm.origin != shownOrigin) siteIcon(mm)?.let { art.setImageDrawable(it); shownOrigin = mm.origin }
+                        if (!fromBrowser && bmp != null && bmp.generationId != artId) {
                             artId = bmp.generationId
                             art.animate().alpha(0.25f).setDuration(120).withEndAction {
                                 art.setImageBitmap(bmp)

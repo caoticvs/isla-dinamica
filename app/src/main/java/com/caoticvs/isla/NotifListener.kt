@@ -74,13 +74,15 @@ class NotifListener : NotificationListenerService() {
     private val clearMedia = Runnable { IslandBus.setMedia(null) }
 
     /** Sitio que suena en un navegador, leído directo de su notificación de reproducción vigente. */
-    private fun originFromShade(pkg: String, token: android.media.session.MediaSession.Token): String? = try {
+    private fun originFromShade(pkg: String, token: android.media.session.MediaSession.Token, title: String): String? = try {
         // Un navegador puede tener varias pestañas con su notificación: se usa la de la sesión que suena
         val mine = activeNotifications?.filter {
             it.packageName == pkg && it.notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
         } ?: emptyList()
         @Suppress("DEPRECATION")
         val match = mine.firstOrNull { it.notification.extras.getParcelable<android.media.session.MediaSession.Token>(Notification.EXTRA_MEDIA_SESSION) == token }
+            // Si el token no coincide (pasa en algunos navegadores), se empareja por el título
+            ?: mine.firstOrNull { title.isNotBlank() && it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() == title.trim() }
             ?: mine.singleOrNull()
         match?.notification?.extras?.let { ex ->
             SiteIcons.domainIn(ex.getCharSequence(Notification.EXTRA_SUB_TEXT))
@@ -126,7 +128,7 @@ class NotifListener : NotificationListenerService() {
                 speed = if ((st?.playbackSpeed ?: 0f) > 0f) st!!.playbackSpeed else 1f,
                 explicit = md.getLong("android.media.IS_EXPLICIT") == 1L,
                 origin = if (SiteIcons.isBrowser(c.packageName))
-                    originFromShade(c.packageName, c.sessionToken)
+                    originFromShade(c.packageName, c.sessionToken, title)
                         ?: SiteIcons.domainIn(md.getString(MediaMetadata.METADATA_KEY_ALBUM))
                         ?: SiteIcons.domainIn(md.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE))
                 else null
