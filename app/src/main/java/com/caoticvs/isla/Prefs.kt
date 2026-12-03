@@ -61,7 +61,7 @@ class Prefs(context: Context) {
     val yDp get() = i(Y, 0)
     val xDp get() = i(X, 0)
     val roundPct get() = i(ROUND, 100)
-    val compactExtraDp get() = i(COMPACT_EXTRA, 110)
+    val compactExtraDp get() = i(COMPACT_EXTRA, 50)
     val notifSecs get() = i(NOTIF_SECS, 5)
     val animMs get() = i(ANIM, 380)
     val bounce get() = i(BOUNCE, 0)

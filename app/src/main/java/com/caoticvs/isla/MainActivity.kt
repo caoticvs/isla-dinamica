@@ -416,7 +416,7 @@ class MainActivity : Activity() {
         g.addView(text("La isla se centra sola sobre la cámara. En 0 queda centrada; muévelos solo si quieres corregirla un poco.", 12.5f, GREY).apply {
             setPadding(0, 0, 0, dp(6))
         })
-        slider(g, "Ancho extra con actividad", Prefs.COMPACT_EXTRA, 40, 240, 110, " dp")
+        slider(g, "Ancho extra con actividad", Prefs.COMPACT_EXTRA, 0, 240, 50, " dp")
         slider(g, "Redondez", Prefs.ROUND, 0, 100, 100, " %")
 
         section("3 · Notificaciones")

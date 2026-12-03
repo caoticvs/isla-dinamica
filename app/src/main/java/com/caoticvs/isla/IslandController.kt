@@ -166,7 +166,7 @@ class IslandController(private val ctx: AccessibilityService) {
             val holeW = cameraHole()?.first?.width()?.toInt() ?: dp(22)
             val vpad = max(dp(5), (compactH * 0.16f).toInt())
             val inner = compactH - vpad * 2
-            val side = max(dp(9), (compactH * 0.32f).toInt()) + max(inner, dp(40)) + dp(10)
+            val side = max(dp(6), (compactH * 0.2f).toInt()) + max(inner, dp(34)) + dp(6)
             return min(max(user, holeW + side * 2), wideW)
         }
     private val compactH get() = max(idleH, dp(28))
@@ -1361,9 +1361,9 @@ class IslandController(private val ctx: AccessibilityService) {
         val r = row()
         // Márgenes proporcionales a la altura: los elementos "respiran" dentro de la píldora
         val vpad = max(dp(5), (hh * 0.16f).toInt())
-        val hpad = max(dp(9), (hh * 0.32f).toInt())
+        val hpad = max(dp(6), (hh * 0.2f).toInt())
         val inner = hh - vpad * 2
-        r.setPadding(hpad - dp(2), vpad, hpad + dp(2), vpad)
+        r.setPadding(hpad, vpad, hpad, vpad)
         val accent = accentFor(s)
         var upd: (() -> Unit)? = null
         when (s.type) {
