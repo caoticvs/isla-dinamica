@@ -49,6 +49,9 @@ object SiteIcons {
     )
 
     private val memory = HashMap<String, Drawable>()
+
+    /** Suelta los íconos en memoria; se vuelven a leer del disco cuando hagan falta. */
+    fun trimMemory() { memory.clear() }
     /** Estado de cada ícono, para el diagnóstico. */
     val status = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val loading = HashSet<String>()

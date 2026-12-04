@@ -78,6 +78,12 @@ class IslandAccessibilityService : AccessibilityService() {
         controller?.onConfigChanged(newConfig)
     }
 
+    /** Android 18 limita la memoria de los servicios sin pantalla visible: soltamos lo que se puede recrear. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        controller?.trimMemory()
+    }
+
     private var shadeOpen = false
 
     /**

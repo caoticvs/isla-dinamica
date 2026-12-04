@@ -131,6 +131,12 @@ class IslandController(private val ctx: AccessibilityService) {
     private lateinit var timerLp: WindowManager.LayoutParams
     private var timerRingSig = ""
     private val iconColors = HashMap<String, Int>()
+
+    /** Libera cachés que se pueden volver a crear (íconos de sitios en memoria, colores calculados). */
+    fun trimMemory() {
+        iconColors.clear()
+        SiteIcons.trimMemory()
+    }
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         applyGeometry(); render(force = true); updateTimerRing()
     }
