@@ -1377,7 +1377,9 @@ class IslandController(private val ctx: AccessibilityService) {
                 var shownOrigin = if (fromBrowser && siteIcon(m) != null) m.origin else null
                 val wave = WaveView(ctx).apply { color = accent; playing = steadyPlaying(m) }
                 r.addView(art); r.addView(spacer())
-                r.addView(wave, LinearLayout.LayoutParams((inner * 0.78f).toInt(), (inner * 0.62f).toInt()))
+                val waveSlot = FrameLayout(ctx)
+                waveSlot.addView(wave, FrameLayout.LayoutParams((inner * 0.78f).toInt(), (inner * 0.62f).toInt(), Gravity.CENTER))
+                r.addView(waveSlot, LinearLayout.LayoutParams(inner, inner))
                 var artId = m.art?.generationId ?: -1
                 upd = {
                     shown?.media?.let { mm ->
@@ -1481,7 +1483,11 @@ class IslandController(private val ctx: AccessibilityService) {
                     setPadding(dp(5), 0, dp(5), 0)
                     background = GradientDrawable().apply { setColor(appColor); cornerRadius = badgeH / 2f }
                 }
-                r.addView(badge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, badgeH))
+                // Centrado en un espacio del mismo ancho que el ícono del otro lado: queda a la misma
+                // distancia de la cámara (si el número crece, crece hacia ambos lados)
+                val slot = FrameLayout(ctx)
+                slot.addView(badge, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, badgeH, Gravity.CENTER))
+                r.addView(slot, LinearLayout.LayoutParams(inner, inner))
                 upd = {
                     val n = max(1, NotifListener.instance?.countFor(it.pkg) ?: 1)
                     badge.text = if (n > 99) "99+" else n.toString()
