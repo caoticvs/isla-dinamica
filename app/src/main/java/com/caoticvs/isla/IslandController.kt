@@ -1386,7 +1386,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 val waveSlot = FrameLayout(ctx)
                 waveSlot.addView(wave, FrameLayout.LayoutParams((inner * 0.78f).toInt(), (inner * 0.62f).toInt(), Gravity.CENTER))
                 r.addView(waveSlot, LinearLayout.LayoutParams(inner, inner))
-                var artId = m.art?.generationId ?: -1
+                var artId = m.art?.fingerprint() ?: -1L
                 upd = {
                     shown?.media?.let { mm ->
                         // Las transmisiones en vivo reportan pausas de una fracción de segundo: se ignoran
@@ -1396,10 +1396,10 @@ class IslandController(private val ctx: AccessibilityService) {
                         // Navegador: el ícono del sitio en cuanto esté listo (y se queda)
                         // (si cambia de pestaña, por ejemplo de una radio a YouTube, cambia el ícono)
                         val iconMode = SiteIcons.isBrowser(mm.pkg) && (bmp == null || prefs.b(Prefs.F_TAB_ICON, false))
-                        if (iconMode && mm.origin != null && mm.origin != shownOrigin) siteIcon(mm)?.let { art.setImageDrawable(it); shownOrigin = mm.origin; artId = -1 }
-                        if (!iconMode && bmp != null && bmp.generationId != artId) {
+                        if (iconMode && mm.origin != null && mm.origin != shownOrigin) siteIcon(mm)?.let { art.setImageDrawable(it); shownOrigin = mm.origin; artId = -1L }
+                        if (!iconMode && bmp != null && bmp.fingerprint() != artId) {
                             shownOrigin = null
-                            artId = bmp.generationId
+                            artId = bmp.fingerprint()
                             art.animate().alpha(0.25f).setDuration(120).withEndAction {
                                 art.setImageBitmap(bmp)
                                 art.animate().alpha(1f).setDuration(220).start()
@@ -1622,7 +1622,7 @@ class IslandController(private val ctx: AccessibilityService) {
         val upd: () -> Unit = upd@{
             val mm = shown?.media ?: return@upd
             val site = siteIcon(mm)
-            val sig = mm.pkg + mm.title + mm.artist + (mm.art?.generationId ?: 0) + (site != null) + mm.origin
+            val sig = mm.pkg + mm.title + mm.artist + (mm.art?.fingerprint() ?: 0) + (site != null) + mm.origin
             if (sig != lastSig) {
                 lastSig = sig
                 title.text = mm.title

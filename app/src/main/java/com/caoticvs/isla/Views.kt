@@ -609,3 +609,27 @@ class TimerRingView(context: Context) : View(context) {
         if (isAttachedToWindow && visibility == VISIBLE && alpha > 0f) postInvalidateDelayed(if (moving) FRAME_30 else 250L)
     }
 }
+
+/**
+ * Huella del contenido de una imagen. Algunas apps (por ejemplo X) vuelven a mandar la misma
+ * portada como una imagen nueva cada segundo; así se sabe si de verdad cambió.
+ */
+private var fpLastId = Int.MIN_VALUE
+private var fpLastValue = 0L
+fun Bitmap.fingerprint(): Long {
+    if (generationId == fpLastId) return fpLastValue
+    val v = try {
+        val small = Bitmap.createScaledBitmap(this, 8, 8, true)
+        var h = 1125899906842597L
+        for (y in 0 until 8) for (x in 0 until 8) {
+            val c = small.getPixel(x, y)
+            // Se redondea cada color para ignorar diferencias mínimas de compresión
+            val q = (((c shr 16) and 0xFF) / 32 shl 6) or (((c shr 8) and 0xFF) / 32 shl 3) or ((c and 0xFF) / 32)
+            h = 31 * h + q
+        }
+        if (small !== this) small.recycle()
+        h
+    } catch (_: Exception) { generationId.toLong() }
+    fpLastId = generationId; fpLastValue = v
+    return v
+}
