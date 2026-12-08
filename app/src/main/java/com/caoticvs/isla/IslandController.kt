@@ -888,7 +888,9 @@ class IslandController(private val ctx: AccessibilityService) {
         } else root.animate().alpha(1f).setDuration(120).start()
         // Abierta: el resto de la pantalla se desenfoca como al bajar el panel de notificaciones
         val blur = newMode == Mode.EXPANDED && blurOn()
-        if (blur) flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        // (el sistema aplica el desenfoque junto con la capa de oscurecido, por eso van los dos)
+        if (blur) flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND or WindowManager.LayoutParams.FLAG_DIM_BEHIND
+        lp.dimAmount = if (blur) 0.18f else 0f
         if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = if (blur) dp(36) else 0
         focusable = false
         lp.flags = flags
@@ -949,7 +951,13 @@ class IslandController(private val ctx: AccessibilityService) {
             try { wm.isCrossWindowBlurEnabled } catch (_: Exception) { false }
 
     /** Fondo de la isla abierta: translúcido sobre el desenfoque (como el panel del sistema) o sólido. */
-    private fun cardColor(): Int = if (blurOn()) (prefs.color and 0x00FFFFFF) or (0xB8 shl 24) else prefs.color
+    private fun cardColor(): Int {
+        if (!blurOn()) return prefs.color
+        // Con Material You: el mismo tono del panel del sistema (sale del fondo de pantalla); si no, el color elegido
+        val base = if (prefs.b(Prefs.F_MY) && Build.VERSION.SDK_INT >= 31) pal.n1_900 else prefs.color
+        return (base and 0x00FFFFFF) or (0xC4 shl 24)
+    }
+
 
     private val applyBg = Runnable { bg.setColor(islandColor(mode)) }
 
