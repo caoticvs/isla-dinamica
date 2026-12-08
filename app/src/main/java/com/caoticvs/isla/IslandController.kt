@@ -1085,25 +1085,39 @@ class IslandController(private val ctx: AccessibilityService) {
         render(force = true)
     }
 
-    private fun dismissCurrent() {
-        val k = shownKey ?: return
+    private fun dismissCurrent() = dismissShow(shown)
+
+    /** Descarta una tarjeta concreta (en la pila, la que se tocó; no la principal). */
+    private fun dismissShow(sh: Show?) {
+        val k = sh?.key ?: return
         // Si es una notificación normal, también se borra del panel del sistema
-        val isNotif = shown?.item?.type == ItemType.NOTIFICATION
+        val isNotif = sh.item?.type == ItemType.NOTIFICATION
         if (isNotif && !k.startsWith("test")) {
             try { NotifListener.instance?.cancelNotification(k) } catch (_: Exception) {}
         }
-        if (IslandBus.recent.remove(k) != null) {
-            haptic(); pinnedKey = null; shownKey = null; render(force = true); return
+        if (IslandBus.recent.remove(k) == null) {
+            if (IslandBus.transient.any { it.key == k }) {
+                IslandBus.transient.removeAll { it.key == k }
+                if (transientKey == k) transientKey = null
+            } else {
+                dismissed.add(k)
+                h.postDelayed({ dismissed.remove(k) }, 10 * 60_000L)
+            }
         }
-        if (IslandBus.transient.any { it.key == k }) {
-            IslandBus.transient.removeAll { it.key == k }
-            transientKey = null
-        } else {
-            dismissed.add(k)
-            h.postDelayed({ dismissed.remove(k) }, 10 * 60_000L)
-        }
+        if (pinnedKey == k) pinnedKey = null
         haptic()
-        shownKey = null
+        // En la pila abierta: se quita solo esa tarjeta y las demás siguen a la vista
+        if (mode == Mode.EXPANDED && stackMode) {
+            val rest = pages()
+            if (rest.isNotEmpty()) {
+                val keep = rest.firstOrNull { it.key == shownKey && it.key != k } ?: rest.first()
+                lastTouch = SystemClock.elapsedRealtime()
+                shown = keep; shownKey = keep.key
+                switchTo(Mode.EXPANDED, keep)
+                return
+            }
+        }
+        if (shownKey == k) shownKey = null
         render(force = true)
     }
 
@@ -1134,7 +1148,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 lastTouch = SystemClock.elapsedRealtime()
                 if (abs(vy) > abs(vx)) {
                     if (vy < -600) {
-                        if (mode == Mode.EXPANDED && shown?.item?.type != ItemType.NOTIFICATION) collapse() else dismissCurrent()
+                        if (mode == Mode.EXPANDED && (stackMode || shown?.item?.type != ItemType.NOTIFICATION)) collapse() else dismissCurrent()
                         return true
                     }
                     if (vy > 600 && (mode == Mode.COMPACT || mode == Mode.PEEK)) { expand(); return true }
@@ -1976,7 +1990,7 @@ class IslandController(private val ctx: AccessibilityService) {
                     contentDescription = "Descartar"
                     setOnClickListener {
                         lastTouch = SystemClock.elapsedRealtime()
-                        dismissCurrent()
+                        dismissShow(s)
                     }
                 })
                 c.addView(head)
