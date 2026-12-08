@@ -886,6 +886,10 @@ class IslandController(private val ctx: AccessibilityService) {
         if (newMode == Mode.IDLE && prefs.b(Prefs.HIDE_IDLE, false) && !prefs.calibrate) {
             if (!closingToIdle) root.alpha = 0f   // si se está cerrando, se oculta al final de la animación
         } else root.animate().alpha(1f).setDuration(120).start()
+        // Abierta: el resto de la pantalla se desenfoca como al bajar el panel de notificaciones
+        val blur = newMode == Mode.EXPANDED && blurOn()
+        if (blur) flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = if (blur) dp(36) else 0
         focusable = false
         lp.flags = flags
         safeUpdate()
@@ -934,8 +938,18 @@ class IslandController(private val ctx: AccessibilityService) {
     private fun even(v: Int) = max(2, v - (v and 1))
 
     /** Color de fondo de la isla según el modo (la tarjeta abierta siempre es sólida para leerse bien). */
-    private fun islandColor(m: Mode): Int =
-        if (prefs.b(Prefs.F_TRANSPARENT, false) && m != Mode.EXPANDED && m != Mode.PEEK) Color.TRANSPARENT else prefs.color
+    private fun islandColor(m: Mode): Int = when {
+        prefs.b(Prefs.F_TRANSPARENT, false) && m != Mode.EXPANDED && m != Mode.PEEK -> Color.TRANSPARENT
+        m == Mode.EXPANDED -> cardColor()
+        else -> prefs.color
+    }
+
+    /** ¿Se puede desenfocar lo que hay detrás? (Android 12+, el teléfono lo permite y no está en ahorro de batería) */
+    private fun blurOn(): Boolean = prefs.b(Prefs.F_BLUR) && Build.VERSION.SDK_INT >= 31 &&
+            try { wm.isCrossWindowBlurEnabled } catch (_: Exception) { false }
+
+    /** Fondo de la isla abierta: translúcido sobre el desenfoque (como el panel del sistema) o sólido. */
+    private fun cardColor(): Int = if (blurOn()) (prefs.color and 0x00FFFFFF) or (0xB8 shl 24) else prefs.color
 
     private val applyBg = Runnable { bg.setColor(islandColor(mode)) }
 
@@ -1869,7 +1883,7 @@ class IslandController(private val ctx: AccessibilityService) {
             val (v, u) = buildExpanded(pg, w)
             if (i > 0 && pg.type != ItemType.MEDIA) v.setPadding(v.paddingLeft, dp(16), v.paddingRight, v.paddingBottom)
             val card = FrameLayout(ctx).apply {
-                background = GradientDrawable().apply { cornerRadius = radius; setColor(prefs.color) }
+                background = GradientDrawable().apply { cornerRadius = radius; setColor(cardColor()) }
                 clipToOutline = true
                 isClickable = true
                 // Tocar una tarjeta abre su app

@@ -36,6 +36,7 @@ class Prefs(context: Context) {
         const val F_REC = "f_rec"
         const val F_NAV = "f_nav"
         const val F_STACK = "f_stack"
+        const val F_BLUR = "f_blur"
         const val RING_W = "ring_w"
         const val HIDE_IDLE = "hide_idle"
         const val HIDE_LANDSCAPE = "hide_landscape"

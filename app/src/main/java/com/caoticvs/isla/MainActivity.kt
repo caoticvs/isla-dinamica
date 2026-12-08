@@ -467,6 +467,7 @@ class MainActivity : Activity() {
         val s = card()
         toggle(s, "Colores Material You", Prefs.F_MY, desc = if (Build.VERSION.SDK_INT >= 31)
             "Toma los colores de tu fondo de pantalla, como el resto del sistema" else "Requiere Android 12 o superior")
+        toggle(s, "Fondo desenfocado al abrir", Prefs.F_BLUR, desc = "La isla abierta se ve translúcida y el resto de la pantalla se desenfoca, como al bajar el panel de notificaciones (Android 12 o superior)")
         toggle(s, "Isla transparente", Prefs.F_TRANSPARENT, def = false,
             desc = "Sin fondo negro en la isla compacta: solo se ven sus elementos y el contorno. Al abrirla, la tarjeta sigue siendo sólida para leerse bien")
         swatches(s, "Color de la isla", Prefs.COLOR, 0xFF000000.toInt(), listOf(
