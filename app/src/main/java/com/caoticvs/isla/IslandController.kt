@@ -2141,6 +2141,12 @@ class IslandController(private val ctx: AccessibilityService) {
                 if (adjustable) {
                     var lastSet = 0L
                     val slider = WavySlider(ctx).apply {
+                        // Colores del tema: Material You (como los ajustes rápidos) o el acento elegido
+                        val ac = baseAccent()
+                        colors = if (prefs.b(Prefs.F_MY) && Build.VERSION.SDK_INT >= 31)
+                            intArrayOf(pal.a1_100, pal.a1_200, pal.a3_200)
+                        else intArrayOf(Palette.blend(ac, Color.WHITE, 0.45f), ac, Palette.blend(ac, Color.BLACK, 0.15f))
+                        track = Palette.blend(Color.BLACK, pal.islandText, 0.25f)
                         fraction = (SysWatch.torchLevel - 1f) / (SysWatch.torchMax - 1f)
                         onChange = { f, done ->
                             lastTouch = SystemClock.elapsedRealtime()
@@ -2153,7 +2159,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 }
                 body.addView(weighted(left))
                 val power = PowerButton(ctx).apply {
-                    bg = 0xFFB3343B.toInt(); fg = 0xFFFFD9D9.toInt()
+                    bg = baseAccent(); fg = onAccentFor(baseAccent())
                     contentDescription = "Apagar linterna"
                     setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); haptic(); SysWatch.setTorch(false) }
                 }
