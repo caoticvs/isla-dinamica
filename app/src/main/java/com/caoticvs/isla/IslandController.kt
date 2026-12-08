@@ -2159,7 +2159,8 @@ class IslandController(private val ctx: AccessibilityService) {
                 }
                 body.addView(weighted(left))
                 val power = PowerButton(ctx).apply {
-                    bg = baseAccent(); fg = onAccentFor(baseAccent())
+                    // Rojo de la referencia: fondo rojo oscuro con el ícono rosado claro
+                    bg = 0xFFB3343B.toInt(); fg = 0xFFFFD9D9.toInt()
                     contentDescription = "Apagar linterna"
                     setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); haptic(); SysWatch.setTorch(false) }
                 }
