@@ -40,7 +40,7 @@ class NotifListener : NotificationListenerService() {
         } catch (_: Exception) { }
         recount()
         try {
-            activeNotifications?.forEach { handle(it, initial = true) }
+            activeNotifications?.sortedBy { it.postTime }?.forEach { handle(it, initial = true) }
             refreshMedia()
         } catch (_: Exception) { }
     }
@@ -193,8 +193,9 @@ class NotifListener : NotificationListenerService() {
 
         /** Resumen técnico de las notificaciones en curso, para diagnosticar apps que no se ven bien. */
         fun dump(): String {
-            val l = instance ?: return "El acceso a notificaciones no está activo."
+            val l = instance ?: return "El acceso a notificaciones no está activo.\n" + SysWatch.status()
             val sb = StringBuilder()
+            sb.append(SysWatch.status()).append("\n\n")
             val list = try { l.activeNotifications } catch (_: Exception) { null } ?: return "Sin datos."
             list.filter { it.notification.flags and Notification.FLAG_ONGOING_EVENT != 0 }.forEach { sbn ->
                 val n = sbn.notification
@@ -457,7 +458,21 @@ class NotifListener : NotificationListenerService() {
                 )
             }
             ongoing -> return
-            initial -> return
+            initial -> {
+                // Al arrancar, las notificaciones que ya estaban quedan como tarjetas (sin aviso ni anillo)
+                if (!prefs.b(Prefs.F_NOTIF) || !prefs.b(Prefs.F_RING) || pkg in IslandController.SYSTEM_PKGS) return
+                if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+                if (title.isEmpty() && text.isEmpty()) return
+                val ranking = NotificationListenerService.Ranking()
+                if (currentRanking?.getRanking(sbn.key, ranking) == true &&
+                    ranking.importance < NotificationManager.IMPORTANCE_DEFAULT) return
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    IslandBus.recent.remove(sbn.key)
+                    IslandBus.recent[sbn.key] = base
+                    while (IslandBus.recent.size > IslandController.MAX_RECENT) IslandBus.recent.remove(IslandBus.recent.keys.first())
+                    IslandBus.changed()
+                }
+            }
             prefs.b(Prefs.F_NOTIF) -> {
                 // Evitar repetir avisos silenciosos o actualizaciones
                 val ranking = NotificationListenerService.Ranking()

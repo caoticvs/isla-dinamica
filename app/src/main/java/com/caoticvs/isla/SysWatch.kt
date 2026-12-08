@@ -26,10 +26,19 @@ object SysWatch {
     var torchOn = false; private set
     var torchLevel = 1; private set
     private var recSince = 0L
+    private var torchStatus = "sin iniciar"
+    private var lastEvent = "ninguno"
+
+    /** Para el diagnóstico. */
+    fun status(): String = "Linterna: $torchStatus · cámara ${torchId ?: "—"} · niveles $torchMax · " +
+            (if (torchOn) "encendida" else "apagada") + " · último aviso: $lastEvent"
 
     private val torchCb = object : CameraManager.TorchCallback() {
         override fun onTorchModeChanged(id: String, enabled: Boolean) {
-            if (id != torchId) return
+            lastEvent = "cámara $id: " + (if (enabled) "encendida" else "apagada")
+            if (torchId == null) torchId = id
+            if (id != torchId && !enabled) return
+            if (enabled) torchId = id
             torchOn = enabled
             if (enabled && Build.VERSION.SDK_INT >= 33) {
                 try { torchLevel = cam?.getTorchStrengthLevel(id) ?: torchMax } catch (_: Exception) {}
@@ -37,6 +46,7 @@ object SysWatch {
             publishTorch()
         }
         override fun onTorchStrengthLevelChanged(id: String, newStrengthLevel: Int) {
+            lastEvent = "cámara $id: intensidad $newStrengthLevel"
             if (id != torchId) return
             torchLevel = newStrengthLevel
             publishTorch()
@@ -51,21 +61,25 @@ object SysWatch {
         prefs = p
         cam = ctx.getSystemService(CameraManager::class.java)
         audio = ctx.getSystemService(AudioManager::class.java)
-        try {
-            val c = cam!!
-            torchId = c.cameraIdList.firstOrNull { id ->
-                val ch = c.getCameraCharacteristics(id)
-                ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
-                        ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-            } ?: c.cameraIdList.firstOrNull { c.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
-            torchId?.let { id ->
-                if (Build.VERSION.SDK_INT >= 33) {
-                    torchMax = c.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
-                    torchLevel = torchMax
+        // Primero el aviso de la linterna: así, aunque falle leer alguna cámara, se entera igual
+        try { cam?.registerTorchCallback(torchCb, h); torchStatus = "vigilando" } catch (e: Exception) { torchStatus = "sin acceso: ${e.javaClass.simpleName}" }
+        val c = cam
+        if (c != null) {
+            val ids = try { c.cameraIdList.toList() } catch (_: Exception) { emptyList() }
+            for (id in ids) {
+                val ch = try { c.getCameraCharacteristics(id) } catch (_: Exception) { continue }
+                if (ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) != true) continue
+                val back = ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                if (torchId == null || back) {
+                    torchId = id
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        torchMax = ch.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+                        torchLevel = torchMax
+                    }
                 }
+                if (back) break
             }
-            c.registerTorchCallback(torchCb, h)
-        } catch (_: Exception) { }
+        }
         try {
             audio?.registerAudioRecordingCallback(recCb, h)
             checkRec(audio?.activeRecordingConfigurations)

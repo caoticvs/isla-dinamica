@@ -621,7 +621,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 if (f.pkg !in SYSTEM_PKGS) {
                     IslandBus.recent.remove(f.key)
                     IslandBus.recent[f.key] = f
-                    while (IslandBus.recent.size > 4) IslandBus.recent.remove(IslandBus.recent.keys.first())
+                    while (IslandBus.recent.size > MAX_RECENT) IslandBus.recent.remove(IslandBus.recent.keys.first())
                 }
             }
         }
@@ -1857,8 +1857,6 @@ class IslandController(private val ctx: AccessibilityService) {
         val box = col()
         val ups = ArrayList<() -> Unit>()
         val gap = dp(8)
-        var used = 0
-        val maxH = canvasH - dp(8)
         val radius = dpf(30f) * prefs.roundPct / 100f
         ordered.forEachIndexed { i, pg ->
             val (v, u) = buildExpanded(pg, w)
@@ -1877,13 +1875,22 @@ class IslandController(private val ctx: AccessibilityService) {
             card.addView(v)
             card.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-            val add = card.measuredHeight + if (i > 0) gap else 0
-            if (i > 0 && used + add > maxH) return@forEachIndexed
-            used += add
             box.addView(card, LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (i > 0) topMargin = gap })
             if (u != null) ups.add(u)
         }
-        return Pair(box, if (ups.isEmpty()) null else ({ ups.forEach { it() } }))
+        // Si no caben todas, se desplazan con el dedo
+        val scroll = android.widget.ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            setOnTouchListener { _, _ -> lastTouch = SystemClock.elapsedRealtime(); false }
+            addView(box)
+        }
+        box.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        val maxH = canvasH - dp(8)
+        val holder = FrameLayout(ctx)
+        holder.addView(scroll, FrameLayout.LayoutParams(w, min(box.measuredHeight, maxH)))
+        return Pair(holder, if (ups.isEmpty()) null else ({ ups.forEach { it() } }))
     }
 
     private fun buildExpanded(s: Show, w: Int): Pair<View, (() -> Unit)?> {
@@ -2229,6 +2236,9 @@ class IslandController(private val ctx: AccessibilityService) {
     companion object {
         /** Tiempo que un cambio automático debe mantenerse antes de que la isla reaccione. */
         const val SETTLE_MS = 700L
+
+        /** Notificaciones que se guardan como tarjetas para el carrusel y la pila. */
+        const val MAX_RECENT = 8
 
         /** Cuánto se queda la música en la isla después de pausarla. */
         const val PAUSED_LINGER_MS = 30_000L
