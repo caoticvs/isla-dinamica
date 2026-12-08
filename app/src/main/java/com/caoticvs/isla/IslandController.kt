@@ -553,6 +553,7 @@ class IslandController(private val ctx: AccessibilityService) {
     private fun candidates(): List<Show> {
         val out = ArrayList<Show>()
         IslandBus.ongoing.values.filter { it.type == ItemType.CALL }.forEach { out.add(Show(it.key, it.type, it, null)) }
+        IslandBus.ongoing.values.filter { it.type == ItemType.RECORDING || it.type == ItemType.NAV }.forEach { out.add(Show(it.key, it.type, it, null)) }
         val urgentLive = { it: IslandItem -> it.badge.isNotEmpty() || it.showChrono }
         IslandBus.ongoing.values.filter { it.type == ItemType.LIVE && urgentLive(it) }.forEach { out.add(Show(it.key, it.type, it, null)) }
         IslandBus.ongoing.values.filter { it.type == ItemType.TIMER }.forEach { out.add(Show(it.key, it.type, it, null)) }
@@ -564,6 +565,7 @@ class IslandController(private val ctx: AccessibilityService) {
             val key = "media:" + m.pkg
             if (recent && key !in dismissed) out.add(Show(key, ItemType.MEDIA, null, m))
         }
+        IslandBus.ongoing.values.filter { it.type == ItemType.TORCH }.forEach { out.add(Show(it.key, it.type, it, null)) }
         // Descargas y progresos: una sola página por app (la más reciente)
         IslandBus.ongoing.values.filter { (it.type == ItemType.LIVE && !urgentLive(it)) || it.type == ItemType.PROGRESS }
             .groupBy { it.pkg }.values.map { g -> g.last() }
@@ -652,6 +654,7 @@ class IslandController(private val ctx: AccessibilityService) {
             }
             if (still != null) {
                 shown = still
+                if (stackMode && pages().joinToString { it.key } != stackSig) { switchTo(Mode.EXPANDED, still); return }
                 updater?.invoke()
                 refreshDots(true)
                 return
@@ -693,6 +696,11 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private var pendingSig = ""
     private var lastSwitchKey: String? = null
+    /** La isla abierta muestra todas las actividades como tarjetas apiladas. */
+    private var stackMode = false
+    private var idleTouchCharging = false
+    private var stackSig = ""
+    private var stackFade: ValueAnimator? = null
     private var pendingSince = 0L
     private val settleRender = Runnable { render() }
 
@@ -735,6 +743,8 @@ class IslandController(private val ctx: AccessibilityService) {
         val nowR = SystemClock.elapsedRealtime()
         if (nowR - lastReconcile > 10_000) { lastReconcile = nowR; reconcile() }
         updateTimerRing()
+        // Al conectar o quitar el cargador, la isla en reposo acepta (o no) mantenerla presionada
+        if (mode == Mode.IDLE && IslandBus.charging != idleTouchCharging) updateTouchWindow(Mode.IDLE, curW, curH)
         val now = SystemClock.elapsedRealtime()
         val tk = transientKey
         if (tk != null && now > transientDeadline && !(mode == Mode.EXPANDED && shownKey == tk)) {
@@ -774,13 +784,15 @@ class IslandController(private val ctx: AccessibilityService) {
             }
             Mode.EXPANDED -> {
                 w = wideW
-                val r = buildExpanded(s!!, w)
+                val stackPages = if (prefs.b(Prefs.F_STACK)) pages() else emptyList()
+                stackMode = stackPages.size > 1 && stackPages.any { it.key == s!!.key }
+                val r = if (stackMode) buildStack(s!!, stackPages, w) else buildExpanded(s!!, w)
                 view = r.first; upd = r.second
                 view.measure(
                     View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
                 )
-                hh = min(view.measuredHeight + (if (pages().size > 1) dp(18) else 0), canvasH - dp(4))
+                hh = min(view.measuredHeight + (if (!stackMode && pages().size > 1) dp(18) else 0), canvasH - dp(4))
             }
         }
         val prevMode = mode
@@ -885,6 +897,16 @@ class IslandController(private val ctx: AccessibilityService) {
         else bg.setColor(target)
 
         animateTo(w, hh, radiusFor(w, hh, wide))
+        // Vista de pila: la isla crece como siempre y luego su fondo se desvanece,
+        // dejando cada tarjeta suelta con un espacio entre ellas
+        stackFade?.cancel(); stackFade = null
+        if (newMode == Mode.EXPANDED && stackMode) {
+            stackFade = ValueAnimator.ofInt(255, 0).apply {
+                startDelay = prefs.animMs.toLong(); duration = 220
+                addUpdateListener { a -> bg.alpha = a.animatedValue as Int }
+                start()
+            }
+        } else bg.alpha = 255
 
         // Ya no queda nada que mostrar (o se descartó): se encoge hacia la cámara y se desvanece,
         // como al cerrar una notificación; luego reaparece la píldora de reposo si está visible
@@ -926,9 +948,10 @@ class IslandController(private val ctx: AccessibilityService) {
         if (!::tlp.isInitialized) return
         val touchable = if (shadeOpen) false else when (m) {
             Mode.EXPANDED, Mode.HIDDEN -> false
-            Mode.IDLE -> prefs.b(Prefs.F_TAP_SHADE)
+            Mode.IDLE -> prefs.b(Prefs.F_TAP_SHADE) || IslandBus.charging
             else -> true
         }
+        idleTouchCharging = m == Mode.IDLE && IslandBus.charging
         tlp.flags = if (touchable) baseFlags() else baseFlags() or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         tlp.width = max(1, w); tlp.height = max(1, h)
         tlp.x = lp.x; tlp.y = lp.y
@@ -972,7 +995,7 @@ class IslandController(private val ctx: AccessibilityService) {
 
     /** Puntos de página en la tarjeta abierta (en la isla compacta lo indica el contorno de la cámara). */
     private fun refreshDots(show: Boolean) {
-        val p = if (show && mode == Mode.EXPANDED) pages() else emptyList()
+        val p = if (show && mode == Mode.EXPANDED && !stackMode) pages() else emptyList()
         val sig = if (p.size > 1) p.joinToString { it.key } + "|" + shownKey else ""
         if (sig == dotsSig) return
         dotsSig = sig
@@ -1018,6 +1041,20 @@ class IslandController(private val ctx: AccessibilityService) {
         shownKey = pg.key
         dotsSig = "#reset"
         switchTo(if (mode == Mode.COMPACT) Mode.COMPACT else Mode.EXPANDED, pg, dir)
+    }
+
+    /** Tarjeta de carga (mantener presionada la isla en reposo mientras carga). */
+    private fun openChargeCard() {
+        lastTouch = SystemClock.elapsedRealtime()
+        haptic()
+        val it = IslandItem(key = "sys:charge", type = ItemType.CHARGING, pkg = "android", level = IslandBus.batteryLevel)
+        val sh = Show(it.key, it.type, it, null)
+        shown = sh; shownKey = sh.key
+        IslandBus.transient.removeAll { t -> t.key == it.key }
+        IslandBus.transient.addFirst(it)
+        transientKey = it.key
+        transientDeadline = SystemClock.elapsedRealtime() + 3000
+        switchTo(Mode.EXPANDED, sh)
     }
 
     private fun expand() {
@@ -1072,7 +1109,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 lastTouch = SystemClock.elapsedRealtime()
                 when (mode) {
                     Mode.COMPACT, Mode.PEEK -> expand()
-                    Mode.IDLE -> openShade()
+                    Mode.IDLE -> if (prefs.b(Prefs.F_TAP_SHADE)) openShade()
                     Mode.EXPANDED -> { openCurrent(); collapse() }
                     else -> {}
                 }
@@ -1082,7 +1119,7 @@ class IslandController(private val ctx: AccessibilityService) {
             override fun onLongPress(e: MotionEvent) {
                 if (mode == Mode.COMPACT || mode == Mode.PEEK || mode == Mode.EXPANDED) {
                     haptic(); openCurrent(); collapse()
-                }
+                } else if (mode == Mode.IDLE && IslandBus.charging) openChargeCard()
             }
 
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
@@ -1322,6 +1359,45 @@ class IslandController(private val ctx: AccessibilityService) {
     }
 
     /** Dato corto e informativo cuando no hay cronómetro: tiempo, distancia, estado ("Pausado"), etc. */
+    private data class ChargeStats(val level: Int, val volts: Double, val watts: Double, val tempC: Double, val minutesLeft: Int)
+
+    private fun chargeStats(): ChargeStats {
+        val i = try { ctx.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)) } catch (_: Exception) { null }
+        val l = i?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val sc = i?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val level = if (l >= 0 && sc > 0) l * 100 / sc else IslandBus.batteryLevel
+        val mv = i?.getIntExtra(android.os.BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+        val volts = if (mv > 1000) mv / 1000.0 else mv.toDouble()
+        val tempC = (i?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0
+        val bm = ctx.getSystemService(android.os.BatteryManager::class.java)
+        val cur = try { bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0 } catch (_: Exception) { 0 }
+        // Microamperios en la mayoría; algunos teléfonos lo dan en miliamperios
+        val amps = if (cur == Int.MIN_VALUE) 0.0 else if (abs(cur) > 20_000) abs(cur) / 1_000_000.0 else abs(cur) / 1000.0
+        val left = try { if (Build.VERSION.SDK_INT >= 28) bm?.computeChargeTimeRemaining() ?: -1L else -1L } catch (_: Exception) { -1L }
+        return ChargeStats(level, volts, amps * volts, tempC, if (left > 0) ((left + 59_999) / 60_000).toInt() else -1)
+    }
+
+    private fun fmtMinutes(m: Int): String = if (m >= 60) "${m / 60} h ${m % 60} min" else "$m min"
+
+    /** Distancia a la próxima maniobra ("350 m") a partir del texto de la navegación. */
+    private fun navDistance(it: IslandItem): String {
+        val m = Regex("""(\d+(?:[.,]\d+)?)\s?(km|m|mi|ft|yd|pies)\b""", RegexOption.IGNORE_CASE).find(it.title + " " + it.text)
+        if (m != null) return m.value
+        if (it.badge.isNotEmpty()) return it.badge
+        return it.title.take(8)
+    }
+
+    /** Instrucción sin la distancia ("En la rotonda, toma la 2.ª salida"). */
+    private fun navInstruction(it: IslandItem): String {
+        val d = navDistance(it)
+        val t = it.title.replace(d, "").trim(' ', '·', '-', ',', '–')
+        return when {
+            t.isNotEmpty() && it.text.isNotEmpty() && t.length < 4 -> it.text
+            t.isNotEmpty() -> t
+            else -> it.text
+        }
+    }
+
     private fun shortInfo(it: IslandItem): String {
         val sources = listOf(it.text, it.title).filter { s -> s.isNotBlank() }
         // 1) Algo con números: "4:32", "5 min", "1,2 km", "3 paradas"
@@ -1357,6 +1433,9 @@ class IslandController(private val ctx: AccessibilityService) {
         ItemType.LIVE -> s.item?.color?.takeIf { it != 0 && Color.alpha(it) > 0 && luminance(it) > 0.25 } ?: baseAccent()
         ItemType.CHARGING -> GREEN
         ItemType.LOWBAT -> RED
+        ItemType.RECORDING -> RED
+        ItemType.TORCH -> pal.islandText
+        ItemType.NAV -> BLUE
         ItemType.MEDIA -> if (prefs.b(Prefs.F_ART_COLOR, false) && s.media?.art != null) s.media.art.vividColor() else baseAccent()
         else -> baseAccent()
     }
@@ -1464,6 +1543,34 @@ class IslandController(private val ctx: AccessibilityService) {
                     t.text = if (c.progress < 0 || c.progressMax <= 0) "···" else "${c.progress * 100 / c.progressMax}%"
                 }
                 upd()
+            }
+            ItemType.TORCH -> {
+                val g = TorchGlyph(ctx).apply { color = pal.islandText }
+                r.addView(g, LinearLayout.LayoutParams(inner, inner))
+                r.addView(spacer())
+                val pct = tv("${s.item!!.level}%", 13f, pal.islandText, bold = true)
+                r.addView(pct)
+                upd = { (IslandBus.ongoing[s.key] ?: shown?.item)?.let { pct.text = "${it.level}%" } }
+            }
+            ItemType.RECORDING -> {
+                r.addView(RecBarsView(ctx).apply { color = RED }, LinearLayout.LayoutParams((inner * 1.1f).toInt(), (inner * 0.8f).toInt()))
+                r.addView(spacer())
+                r.addView(chrono(s.item!!, 13f, pal.islandText))
+            }
+            ItemType.NAV -> {
+                val it = s.item!!
+                val ic = img(it.largeIcon ?: it.icon, inner, inner * 0.22f)
+                if (it.largeIcon != null) ic.scaleType = ImageView.ScaleType.FIT_CENTER
+                r.addView(ic)
+                r.addView(spacer())
+                val dist = tv(navDistance(it), 13f, pal.islandText, bold = true)
+                r.addView(dist)
+                upd = {
+                    (IslandBus.ongoing[s.key])?.let { cur ->
+                        dist.text = navDistance(cur)
+                        if (cur.largeIcon != null) ic.setImageDrawable(cur.largeIcon)
+                    }
+                }
             }
             ItemType.CHARGING, ItemType.LOWBAT -> {
                 // Solo en los extremos: el centro queda libre para la cámara
@@ -1743,6 +1850,42 @@ class IslandController(private val ctx: AccessibilityService) {
         return Pair(box, upd)
     }
 
+    /** Todas las actividades a la vez, cada una en su tarjeta (la principal arriba, bajo la cámara). */
+    private fun buildStack(first: Show, list: List<Show>, w: Int): Pair<View, (() -> Unit)?> {
+        stackSig = list.joinToString { it.key }
+        val ordered = listOf(first) + list.filter { it.key != first.key }
+        val box = col()
+        val ups = ArrayList<() -> Unit>()
+        val gap = dp(8)
+        var used = 0
+        val maxH = canvasH - dp(8)
+        val radius = dpf(30f) * prefs.roundPct / 100f
+        ordered.forEachIndexed { i, pg ->
+            val (v, u) = buildExpanded(pg, w)
+            if (i > 0 && pg.type != ItemType.MEDIA) v.setPadding(v.paddingLeft, dp(16), v.paddingRight, v.paddingBottom)
+            val card = FrameLayout(ctx).apply {
+                background = GradientDrawable().apply { cornerRadius = radius; setColor(prefs.color) }
+                clipToOutline = true
+                isClickable = true
+                // Tocar una tarjeta abre su app
+                setOnClickListener {
+                    lastTouch = SystemClock.elapsedRealtime()
+                    shown = pg; shownKey = pg.key
+                    openCurrent(); collapse()
+                }
+            }
+            card.addView(v)
+            card.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            val add = card.measuredHeight + if (i > 0) gap else 0
+            if (i > 0 && used + add > maxH) return@forEachIndexed
+            used += add
+            box.addView(card, LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (i > 0) topMargin = gap })
+            if (u != null) ups.add(u)
+        }
+        return Pair(box, if (ups.isEmpty()) null else ({ ups.forEach { it() } }))
+    }
+
     private fun buildExpanded(s: Show, w: Int): Pair<View, (() -> Unit)?> {
         if (s.type == ItemType.MEDIA) return buildMediaPlayer(s, w)
         if ((s.type == ItemType.TIMER || s.type == ItemType.LIVE) && prefs.b(Prefs.F_SYSVIEW)) {
@@ -1940,7 +2083,134 @@ class IslandController(private val ctx: AccessibilityService) {
                 actionsRow(it, false)
             }
 
-            ItemType.CHARGING, ItemType.LOWBAT -> {
+            ItemType.TORCH -> {
+                val head = row()
+                val txt = col()
+                txt.addView(tv("Linterna", 16f, pal.islandText, bold = true))
+                val sub = tv("", 13f, grey)
+                txt.addView(sub)
+                head.addView(weighted(txt))
+                val power = TextView(ctx).apply {
+                    text = "⏻"; gravity = Gravity.CENTER; includeFontPadding = false
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f); setTextColor(Color.WHITE)
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(RED) }
+                    contentDescription = "Apagar linterna"
+                    setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); haptic(); SysWatch.setTorch(false) }
+                }
+                head.addView(power, LinearLayout.LayoutParams(dp(42), dp(42)))
+                c.addView(head)
+                val adjustable = SysWatch.torchMax > 1
+                fun subText() { sub.text = if (adjustable) "Intensidad ${SysWatch.torchPercent()}%" else "Encendida" }
+                subText()
+                if (adjustable) {
+                    var lastSet = 0L
+                    val slider = LevelSlider(ctx).apply {
+                        color = pal.islandText
+                        track = Palette.blend(Color.BLACK, pal.islandText, 0.22f)
+                        fraction = (SysWatch.torchLevel - 1f) / (SysWatch.torchMax - 1f)
+                        onChange = { f, done ->
+                            lastTouch = SystemClock.elapsedRealtime()
+                            val lvl = 1 + Math.round(f * (SysWatch.torchMax - 1))
+                            val now = SystemClock.elapsedRealtime()
+                            if (done || now - lastSet > 80) { lastSet = now; SysWatch.setTorchLevel(lvl); subText() }
+                        }
+                    }
+                    c.addView(slider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)).apply { topMargin = dp(14) })
+                }
+                upd = { subText() }
+            }
+
+            ItemType.RECORDING -> {
+                val it = s.item!!
+                val body = row()
+                val txt = col()
+                txt.addView(tv("●  Grabando", 13f, RED, bold = true))
+                txt.addView(chrono(it, 34f, pal.islandText).apply { setPadding(0, dp(4), 0, 0) })
+                body.addView(txt)
+                body.addView(RecBarsView(ctx).apply { color = RED },
+                    LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(16) })
+                c.addView(body)
+            }
+
+            ItemType.NAV -> {
+                val it = s.item!!
+                val body = row()
+                val ic = img(it.largeIcon ?: it.icon, dp(46), dpf(12f))
+                if (it.largeIcon != null) ic.scaleType = ImageView.ScaleType.FIT_CENTER
+                body.addView(ic)
+                val txt = col().apply { setPadding(dp(12), 0, 0, 0) }
+                val line1 = tv("", 17f, pal.islandText, bold = true, lines = 2)
+                val line2 = tv("", 13.5f, grey, lines = 2)
+                txt.addView(line1); txt.addView(line2)
+                body.addView(weighted(txt))
+                c.addView(body)
+                val pb = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    progressTintList = android.content.res.ColorStateList.valueOf(BLUE)
+                    progressBackgroundTintList = android.content.res.ColorStateList.valueOf(pal.islandTonal)
+                    max = 1000
+                }
+                c.addView(pb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(14)).apply { topMargin = dp(12) })
+                val exit = it.actions.firstOrNull { a ->
+                    val l = a.title?.toString()?.lowercase() ?: ""
+                    listOf("salir", "exit", "detener", "stop", "finaliz", "end", "terminar", "cerrar").any { l.contains(it) }
+                }
+                if (exit?.actionIntent != null) {
+                    c.addView(pill("✕  " + exit.title, pal.islandTonal) {
+                        lastTouch = SystemClock.elapsedRealtime()
+                        sendPI(exit.actionIntent); haptic(); collapse()
+                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
+                }
+                upd = {
+                    val cur = IslandBus.ongoing[s.key] ?: it
+                    val d = navDistance(cur); val ins = navInstruction(cur)
+                    line1.text = if (ins.isNotEmpty() && ins != d) "$d · $ins" else d
+                    line2.text = cur.subText.ifEmpty { if (cur.text != ins) cur.text else "" }
+                    line2.visibility = if (line2.text.isEmpty()) View.GONE else View.VISIBLE
+                    if (cur.largeIcon != null) ic.setImageDrawable(cur.largeIcon)
+                    pb.visibility = if (cur.progressMax > 0) View.VISIBLE else View.GONE
+                    if (cur.progressMax > 0) pb.progress = (cur.progress.coerceAtLeast(0) * 1000L / cur.progressMax).toInt()
+                }
+                upd()
+            }
+
+            ItemType.CHARGING -> {
+                val card = FrameLayout(ctx)
+                val waves = ChargeWavesView(ctx).apply { level = s.item?.level ?: IslandBus.batteryLevel }
+                card.addView(waves, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                val content = row().apply { setPadding(dp(18), dp(14), dp(18), dp(14)) }
+                val shadow = { v: TextView -> v.setShadowLayer(dpf(3f), 0f, dpf(1f), 0x55000000) ; v }
+                val left = col()
+                left.addView(shadow(tv("Cargando", 14f, Color.WHITE, bold = true)))
+                val pct = shadow(tv("", 38f, Color.WHITE, bold = true))
+                left.addView(pct)
+                val until = shadow(tv("", 12.5f, Color.WHITE))
+                left.addView(until)
+                content.addView(weighted(left))
+                val right = col().apply { gravity = Gravity.END }
+                val volts = shadow(tv("", 14f, Color.WHITE, bold = true))
+                val watts = shadow(tv("", 14f, Color.WHITE, bold = true))
+                val temp = shadow(tv("", 14f, Color.WHITE, bold = true))
+                right.addView(watts); right.addView(volts.apply { setPadding(0, dp(6), 0, 0) }); right.addView(temp.apply { setPadding(0, dp(6), 0, 0) })
+                content.addView(right)
+                card.addView(content)
+                c.addView(card)
+                upd = {
+                    val st = chargeStats()
+                    waves.level = st.level
+                    pct.text = "${st.level}%"
+                    until.text = when {
+                        st.level >= 100 -> "Carga completa"
+                        st.minutesLeft > 0 -> "${fmtMinutes(st.minutesLeft)} para carga completa"
+                        else -> "Calculando tiempo…"
+                    }
+                    volts.text = if (st.volts > 0) String.format("%.1f V", st.volts) else ""
+                    watts.text = if (st.watts > 0.05) String.format("%.1f W", st.watts) else ""
+                    temp.text = if (st.tempC > 0) String.format("%.1f °C", st.tempC) else ""
+                }
+                upd()
+            }
+
+            ItemType.LOWBAT -> {
                 val it = s.item!!
                 val top = row()
                 top.addView(tv("${it.level}%", 38f, accent, bold = true))
@@ -1972,5 +2242,6 @@ class IslandController(private val ctx: AccessibilityService) {
         const val GREEN = 0xFF34C759.toInt()
         const val ORANGE = 0xFFFF9F0A.toInt()
         const val RED = 0xFFFF453A.toInt()
+        const val BLUE = 0xFF5B9CFF.toInt()
     }
 }

@@ -71,6 +71,12 @@ class IslandAccessibilityService : AccessibilityService() {
             addAction(Intent.ACTION_SCREEN_ON)
         }
         registerReceiver(battery, f)
+        SysWatch.start(this, prefs)
+        prefs.sp.registerOnSharedPreferenceChangeListener(prefWatch)
+    }
+
+    private val prefWatch = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, k ->
+        if (k == Prefs.F_TORCH || k == Prefs.F_REC) SysWatch.refresh()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -117,6 +123,8 @@ class IslandAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         try { unregisterReceiver(battery) } catch (_: Exception) { }
+        try { prefs.sp.unregisterOnSharedPreferenceChangeListener(prefWatch) } catch (_: Exception) { }
+        SysWatch.stop()
         controller?.stop()
         controller = null
         super.onDestroy()

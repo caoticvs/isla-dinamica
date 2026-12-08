@@ -8,7 +8,7 @@ import android.media.session.MediaController
 import android.os.Handler
 import android.os.Looper
 
-enum class ItemType { CALL, LIVE, TIMER, MEDIA, CHARGING, LOWBAT, NOTIFICATION, PROGRESS }
+enum class ItemType { CALL, LIVE, TIMER, MEDIA, CHARGING, LOWBAT, NOTIFICATION, PROGRESS, TORCH, RECORDING, NAV }
 
 /** Una "actividad" que la isla puede mostrar. */
 data class IslandItem(
@@ -38,6 +38,8 @@ data class IslandItem(
     val notification: Notification? = null,
     /** Temporizador o cronómetro en pausa: tiempo que muestra (ms); -1 si está corriendo. */
     val pausedMs: Long = -1L,
+    /** Texto secundario (navegación: "6 min · 4.9 km · Llegada 12:12"). */
+    val subText: String = "",
 )
 
 data class MediaInfo(

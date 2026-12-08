@@ -415,6 +415,21 @@ class NotifListener : NotificationListenerService() {
                         notification = n, color = n.color, pausedMs = pausedMs)
                 )
             }
+            // Navegación paso a paso (Google Maps, Waze…)
+            ongoing && prefs.b(Prefs.F_NAV) && (n.category == Notification.CATEGORY_NAVIGATION ||
+                    pkg == "com.google.android.apps.maps" && promoted || pkg == "com.waze") -> {
+                IslandBus.putOngoing(
+                    base.copy(
+                        type = ItemType.NAV,
+                        subText = (ex.getCharSequence(Notification.EXTRA_SUB_TEXT) ?: "").toString(),
+                        badge = badge,
+                        progress = if (pMax > 0) ex.getInt(Notification.EXTRA_PROGRESS, 0) else -1,
+                        progressMax = pMax,
+                        color = n.color,
+                        notification = n
+                    )
+                )
+            }
             promoted && ongoing && prefs.b(Prefs.F_LIVE) -> {
                 IslandBus.putOngoing(
                     base.copy(

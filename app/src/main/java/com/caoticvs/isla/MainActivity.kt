@@ -442,6 +442,10 @@ class MainActivity : Activity() {
         toggle(f, "Llamadas", Prefs.F_CALL, desc = "Contestar, colgar y duración de la llamada")
         toggle(f, "Temporizadores y cronómetros", Prefs.F_TIMER, desc = "Del reloj, grabadoras, navegación…")
         toggle(f, "Contorno de la cámara con progreso", Prefs.F_TIMER_RING, desc = "Música, video y descargas: se va llenando con el avance. Temporizador: se va borrando. Cronómetro: una estela da una vuelta por minuto")
+        toggle(f, "Linterna", Prefs.F_TORCH, desc = "Se ve en la isla mientras está encendida. Ábrela para cambiar la intensidad o apagarla")
+        toggle(f, "Grabación de audio", Prefs.F_REC, desc = "Cuando una app graba con el micrófono (notas de voz, grabadora): ondas rojas y tiempo")
+        toggle(f, "Navegación", Prefs.F_NAV, desc = "Google Maps y Waze: distancia, siguiente giro, llegada y botón para salir")
+        toggle(f, "Vista de pila", Prefs.F_STACK, desc = "Si hay varias cosas activas, al abrir la isla se ven todas como tarjetas, una debajo de otra. Apagado: se desliza entre ellas")
         toggle(f, "Actividades en vivo", Prefs.F_LIVE, desc = "Uber, Google Maps, entregas y demás apps con \"Actualizaciones en vivo\"")
         toggle(f, "Usar la vista del sistema al expandir", Prefs.F_SYSVIEW, desc = "Cronómetro, temporizador y actividades en vivo se ven igual que en el panel de notificaciones, con sus botones")
         f.addView(button("Quitar el chip junto al reloj", false) { chipHelp() }.apply {
@@ -455,7 +459,7 @@ class MainActivity : Activity() {
             }
         })
         toggle(f, "Descargas y progreso", Prefs.F_PROGRESS)
-        toggle(f, "Animación de carga", Prefs.F_CHARGE)
+        toggle(f, "Animación de carga", Prefs.F_CHARGE, desc = "Mientras carga, mantén presionada la isla para ver el %, el tiempo que falta, los vatios y la temperatura")
         toggle(f, "Aviso de batería baja", Prefs.F_LOWBAT)
         toggle(f, "Vibración", Prefs.F_HAPTIC)
 
