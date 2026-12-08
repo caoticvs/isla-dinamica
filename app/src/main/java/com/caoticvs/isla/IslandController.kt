@@ -162,7 +162,7 @@ class IslandController(private val ctx: AccessibilityService) {
         get() = if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds.height()
         else ctx.resources.displayMetrics.heightPixels
     /** Alto fijo del lienzo de dibujo (nunca cambia mientras se anima). */
-    private val canvasH get() = min(dp(520), (screenH * 0.65f).toInt())
+    private val canvasH get() = (screenH * 0.85f).toInt()
     private val idleW get() = dp(prefs.widthDp)
     private val idleH get() = dp(prefs.heightDp)
     /** Ancho compacto: nunca menos que la cámara + un elemento y un respiro a cada lado. */
@@ -1911,14 +1911,31 @@ class IslandController(private val ctx: AccessibilityService) {
         val scroll = android.widget.ScrollView(ctx).apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
+            // La tarjeta que no cabe se desvanece hacia abajo (en vez de verse cortada como una línea)
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(90))
             setOnTouchListener { _, _ -> lastTouch = SystemClock.elapsedRealtime(); false }
             addView(box)
         }
         box.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        // Alto: hasta donde quepa; si sobra muy poquito de la siguiente tarjeta, se corta antes de ella
         val maxH = canvasH - dp(8)
+        var fit = box.measuredHeight
+        if (fit > maxH) {
+            fit = maxH
+            var acc = 0
+            for (i in 0 until box.childCount) {
+                val ch = box.getChildAt(i)
+                val top = acc + (if (i > 0) gap else 0)
+                val bottom = top + ch.measuredHeight
+                // Que la siguiente asome al menos un buen trozo para que se note que hay más
+                if (bottom <= maxH && maxH - bottom < dp(70)) { fit = bottom; break }
+                acc = bottom
+            }
+        }
         val holder = FrameLayout(ctx)
-        holder.addView(scroll, FrameLayout.LayoutParams(w, min(box.measuredHeight, maxH)))
+        holder.addView(scroll, FrameLayout.LayoutParams(w, fit))
         return Pair(holder, if (ups.isEmpty()) null else ({ ups.forEach { it() } }))
     }
 
