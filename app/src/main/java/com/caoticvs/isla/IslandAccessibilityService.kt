@@ -36,6 +36,11 @@ class IslandAccessibilityService : AccessibilityService() {
                     if (plugged != IslandBus.charging || level != IslandBus.batteryLevel) {
                         IslandBus.charging = plugged
                         IslandBus.batteryLevel = level
+                        // Mientras carga, la carga se queda en la isla (con el % al día)
+                        if (plugged && prefs.b(Prefs.F_CHARGE)) {
+                            IslandBus.putOngoing(IslandItem(key = "charge", type = ItemType.CHARGING, pkg = packageName,
+                                title = "Cargando", level = level))
+                        } else IslandBus.removeOngoing("charge")
                         IslandBus.changed()
                     }
                     if (!plugged && level in 1..15 && !lowWarned && prefs.b(Prefs.F_LOWBAT)) {

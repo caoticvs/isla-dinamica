@@ -570,6 +570,7 @@ class IslandController(private val ctx: AccessibilityService) {
         IslandBus.ongoing.values.filter { (it.type == ItemType.LIVE && !urgentLive(it)) || it.type == ItemType.PROGRESS }
             .groupBy { it.pkg }.values.map { g -> g.last() }
             .forEach { out.add(Show(it.key, it.type, it, null)) }
+        IslandBus.ongoing.values.filter { it.type == ItemType.CHARGING }.forEach { out.add(Show(it.key, it.type, it, null)) }
         if (prefs.b(Prefs.F_RING)) {
             IslandBus.recent.values.reversed().forEach { out.add(Show(it.key, ItemType.NOTIFICATION, it, null)) }
         }
@@ -716,7 +717,8 @@ class IslandController(private val ctx: AccessibilityService) {
     private fun reconcile() {
         val keys = NotifListener.instance?.activeKeys() ?: return
         var changed = false
-        val stale = IslandBus.ongoing.keys.filter { it !in keys }
+        // Linterna, grabación y carga no vienen de notificaciones: no se tocan
+        val stale = IslandBus.ongoing.keys.filter { it !in keys && !it.startsWith("sys:") && it != "charge" }
         stale.forEach { IslandBus.ongoing.remove(it); changed = true }
         val staleRecent = IslandBus.recent.keys.filter { it !in keys && !it.startsWith("test") }
         staleRecent.forEach { IslandBus.recent.remove(it); changed = true }
@@ -1581,7 +1583,12 @@ class IslandController(private val ctx: AccessibilityService) {
                 r.addView(bat, LinearLayout.LayoutParams((inner * 1.25f).toInt(), inner))
                 bat.post { bat.level = it.level }
                 r.addView(spacer())
-                r.addView(tv("${it.level}%", 13f, accent, bold = true))
+                val pctView = tv("${it.level}%", 13f, accent, bold = true)
+                r.addView(pctView)
+                if (s.type == ItemType.CHARGING) upd = {
+                    val lv = IslandBus.batteryLevel
+                    if (lv > 0 && pctView.text != "$lv%") { pctView.text = "$lv%"; bat.level = lv }
+                }
             }
             ItemType.NOTIFICATION -> {
                 // Izquierda: foto del contacto o ícono de la app. Derecha: cuántas notificaciones tiene esa app.
