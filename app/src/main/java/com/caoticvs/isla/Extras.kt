@@ -173,3 +173,107 @@ class PowerButton(context: Context) : View(context) {
         c.drawLine(cx, cy - s * 0.25f, cx, cy - s * 0.02f, paint)
     }
 }
+
+/** Barra ondulada con degradado (cian → azul → violeta) y botón blanco, como la de la referencia. */
+class WavySlider(context: Context) : View(context) {
+    var fraction = 1f
+        set(v) { field = v.coerceIn(0f, 1f); invalidate() }
+    var colors = intArrayOf(0xFF8FE9E6.toInt(), 0xFF6FA8FF.toInt(), 0xFFB58CFF.toInt())
+    var track = 0x40FFFFFF
+    var onChange: ((Float, Boolean) -> Unit)? = null
+    private val d = context.resources.displayMetrics.density
+    private val wave = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val thumb = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
+    private val path = Path()
+    private val t0 = System.currentTimeMillis()
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        val tr = 7f * d
+        val x0 = tr; val x1 = w - tr
+        val cy = h / 2f
+        val xe = x0 + (x1 - x0) * fraction
+        // Resto sin llenar: línea fina
+        line.color = track; line.strokeWidth = 3f * d
+        if (xe < x1) c.drawLine(xe, cy, x1, cy, line)
+        // Parte llena: onda que se mueve
+        wave.strokeWidth = 3.5f * d
+        wave.shader = LinearGradient(x0, 0f, x1, 0f, colors, null, Shader.TileMode.CLAMP)
+        val amp = 3.2f * d; val len = 22f * d
+        val ph = ((System.currentTimeMillis() - t0) / 1000f) * 0.8f
+        path.reset(); path.moveTo(x0, cy)
+        var x = x0
+        while (x <= xe) {
+            path.lineTo(x, cy + amp * sin(((x - x0) / len - ph) * 2 * Math.PI).toFloat())
+            x += 2f
+        }
+        if (xe > x0) c.drawPath(path, wave)
+        c.drawCircle(xe, cy, tr, thumb)
+        postInvalidateDelayed(FRAME_30)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { parent?.requestDisallowInterceptTouchEvent(true); set(e.x, false) }
+            MotionEvent.ACTION_MOVE -> set(e.x, false)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> set(e.x, true)
+        }
+        return true
+    }
+
+    private fun set(x: Float, done: Boolean) {
+        val tr = 7f * d
+        fraction = (x - tr) / max(1f, width - 2 * tr)
+        onChange?.invoke(fraction, done)
+    }
+}
+
+/** Botón redondo con un símbolo dibujado (pausa, reproducir, vuelta, cerrar). */
+class ActionCircle(context: Context, val kind: Kind) : View(context) {
+    enum class Kind { PAUSE, PLAY, FLAG, CLOSE, RESET }
+    var bg = 0xFF2C2C2E.toInt()
+    var fg = 0xFFFFFFFF.toInt()
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
+
+    override fun onDraw(c: Canvas) {
+        val s = min(width, height).toFloat()
+        val cx = width / 2f; val cy = height / 2f
+        p.style = Paint.Style.FILL; p.color = bg
+        c.drawCircle(cx, cy, s / 2f, p)
+        p.color = fg
+        val u = s / 100f
+        when (kind) {
+            Kind.PAUSE -> {
+                val r = 2.5f * u
+                c.drawRoundRect(RectF(cx - 13 * u, cy - 15 * u, cx - 4 * u, cy + 15 * u), r, r, p)
+                c.drawRoundRect(RectF(cx + 4 * u, cy - 15 * u, cx + 13 * u, cy + 15 * u), r, r, p)
+            }
+            Kind.PLAY -> {
+                path.reset(); path.moveTo(cx - 10 * u, cy - 16 * u); path.lineTo(cx + 16 * u, cy); path.lineTo(cx - 10 * u, cy + 16 * u); path.close()
+                c.drawPath(path, p)
+            }
+            Kind.FLAG -> {
+                p.style = Paint.Style.STROKE; p.strokeWidth = 5 * u; p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
+                c.drawLine(cx - 12 * u, cy - 17 * u, cx - 12 * u, cy + 18 * u, p)
+                path.reset(); path.moveTo(cx - 12 * u, cy - 16 * u); path.lineTo(cx + 14 * u, cy - 16 * u)
+                path.lineTo(cx + 8 * u, cy - 7 * u); path.lineTo(cx + 14 * u, cy + 2 * u); path.lineTo(cx - 12 * u, cy + 2 * u)
+                c.drawPath(path, p)
+            }
+            Kind.CLOSE -> {
+                p.style = Paint.Style.STROKE; p.strokeWidth = 5 * u; p.strokeCap = Paint.Cap.ROUND
+                c.drawLine(cx - 12 * u, cy - 12 * u, cx + 12 * u, cy + 12 * u, p)
+                c.drawLine(cx + 12 * u, cy - 12 * u, cx - 12 * u, cy + 12 * u, p)
+            }
+            Kind.RESET -> {
+                p.style = Paint.Style.STROKE; p.strokeWidth = 5 * u; p.strokeCap = Paint.Cap.ROUND
+                c.drawArc(RectF(cx - 15 * u, cy - 15 * u, cx + 15 * u, cy + 15 * u), -60f, 300f, false, p)
+                p.style = Paint.Style.FILL
+                path.reset(); path.moveTo(cx + 4 * u, cy - 22 * u); path.lineTo(cx + 15 * u, cy - 13 * u); path.lineTo(cx + 2 * u, cy - 8 * u); path.close()
+                c.drawPath(path, p)
+            }
+        }
+    }
+}

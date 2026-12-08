@@ -1863,7 +1863,7 @@ class IslandController(private val ctx: AccessibilityService) {
         val ordered = listOf(first) + list.filter { it.key != first.key }
         val box = col()
         val ups = ArrayList<() -> Unit>()
-        val gap = dp(8)
+        val gap = dp(10)
         val radius = dpf(30f) * prefs.roundPct / 100f
         ordered.forEachIndexed { i, pg ->
             val (v, u) = buildExpanded(pg, w)
@@ -2031,14 +2031,45 @@ class IslandController(private val ctx: AccessibilityService) {
             }
 
             ItemType.TIMER -> {
+                // Tiempo grande con su etiqueta a la izquierda; acciones en círculos a la derecha
                 val it = s.item!!
-                val head = row()
-                head.addView(img(it.icon, dp(18), dpf(5f)))
-                head.addView(tv(it.appName, 12.5f, grey).apply { setPadding(dp(8), 0, 0, 0) })
-                c.addView(head)
-                c.addView(liveValue(it, ORANGE, 44f).apply { setPadding(0, dp(8), 0, 0) })
-                if (it.title.isNotEmpty()) c.addView(tv(it.title, 14f, grey))
-                actionsRow(it, false)
+                val body = row().apply { gravity = Gravity.CENTER_VERTICAL }
+                val txt = col()
+                txt.addView(liveValue(it, if (it.countDown) ORANGE else pal.islandText, 34f))
+                val label = when {
+                    it.pausedMs >= 0 -> "En pausa"
+                    it.countDown -> "Tiempo restante"
+                    else -> "Tiempo transcurrido"
+                }
+                txt.addView(tv(label, 12.5f, grey).apply { setPadding(0, dp(2), 0, 0) })
+                body.addView(weighted(txt))
+                val acts = it.actions.filter { a -> a.actionIntent != null }.take(3)
+                acts.forEachIndexed { idx, a ->
+                    val l = a.title?.toString()?.lowercase() ?: ""
+                    val kind = when {
+                        listOf("paus").any { l.contains(it) } -> ActionCircle.Kind.PAUSE
+                        listOf("reanud", "resume", "inici", "start", "continu").any { l.contains(it) } -> ActionCircle.Kind.PLAY
+                        listOf("vuelta", "lap", "parcial").any { l.contains(it) } -> ActionCircle.Kind.FLAG
+                        listOf("restabl", "reset", "reinic", "repet").any { l.contains(it) } -> ActionCircle.Kind.RESET
+                        listOf("borr", "elimin", "cancel", "stop", "deten", "cerr", "descart", "dismiss", "delete", "quitar").any { l.contains(it) } -> ActionCircle.Kind.CLOSE
+                        else -> null
+                    }
+                    val v: View = if (kind != null) ActionCircle(ctx, kind).apply {
+                        when (kind) {
+                            ActionCircle.Kind.PAUSE, ActionCircle.Kind.PLAY -> { bg = 0xFF263A5E.toInt(); fg = 0xFFD6E3FF.toInt() }
+                            ActionCircle.Kind.FLAG, ActionCircle.Kind.RESET -> { bg = 0xFFD9DEE6.toInt(); fg = 0xFF1C1C1E.toInt() }
+                            ActionCircle.Kind.CLOSE -> { bg = 0xFF2C2C2E.toInt(); fg = 0xFFFFFFFF.toInt() }
+                        }
+                        contentDescription = a.title
+                    } else pill(a.title?.toString() ?: "", btnBg) {}
+                    v.setOnClickListener {
+                        lastTouch = SystemClock.elapsedRealtime()
+                        sendPI(a.actionIntent); haptic()
+                    }
+                    body.addView(v, if (kind != null) LinearLayout.LayoutParams(dp(44), dp(44)).apply { leftMargin = dp(if (idx == 0) 12 else 8) }
+                        else LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) })
+                }
+                c.addView(body)
             }
 
             ItemType.LIVE -> {
@@ -2098,27 +2129,18 @@ class IslandController(private val ctx: AccessibilityService) {
             }
 
             ItemType.TORCH -> {
-                val head = row()
-                val txt = col()
-                txt.addView(tv("Linterna", 16f, pal.islandText, bold = true))
-                val sub = tv("", 13f, grey)
-                txt.addView(sub)
-                head.addView(weighted(txt))
-                val power = PowerButton(ctx).apply {
-                    bg = RED
-                    contentDescription = "Apagar linterna"
-                    setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); haptic(); SysWatch.setTorch(false) }
-                }
-                head.addView(power, LinearLayout.LayoutParams(dp(42), dp(42)))
-                c.addView(head)
+                // Como la referencia: título, intensidad y barra ondulada a la izquierda; botón rojo a la derecha
+                val body = row().apply { gravity = Gravity.CENTER_VERTICAL }
+                val left = col()
+                left.addView(tv("Linterna", 17f, pal.islandText, bold = true))
+                val sub = tv("", 13.5f, pal.islandText).apply { alpha = 0.85f; setPadding(0, dp(2), 0, 0) }
+                left.addView(sub)
                 val adjustable = SysWatch.torchMax > 1
-                fun subText() { sub.text = if (adjustable) "Intensidad ${SysWatch.torchPercent()}%" else "Encendida" }
+                fun subText() { sub.text = if (adjustable) "${SysWatch.torchPercent()}% de intensidad" else "Encendida" }
                 subText()
                 if (adjustable) {
                     var lastSet = 0L
-                    val slider = LevelSlider(ctx).apply {
-                        color = pal.islandText
-                        track = Palette.blend(Color.BLACK, pal.islandText, 0.22f)
+                    val slider = WavySlider(ctx).apply {
                         fraction = (SysWatch.torchLevel - 1f) / (SysWatch.torchMax - 1f)
                         onChange = { f, done ->
                             lastTouch = SystemClock.elapsedRealtime()
@@ -2127,20 +2149,30 @@ class IslandController(private val ctx: AccessibilityService) {
                             if (done || now - lastSet > 80) { lastSet = now; SysWatch.setTorchLevel(lvl); subText() }
                         }
                     }
-                    c.addView(slider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)).apply { topMargin = dp(14) })
+                    left.addView(slider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(28)).apply { topMargin = dp(8) })
                 }
+                body.addView(weighted(left))
+                val power = PowerButton(ctx).apply {
+                    bg = 0xFFB3343B.toInt(); fg = 0xFFFFD9D9.toInt()
+                    contentDescription = "Apagar linterna"
+                    setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); haptic(); SysWatch.setTorch(false) }
+                }
+                body.addView(power, LinearLayout.LayoutParams(dp(46), dp(46)).apply { leftMargin = dp(16) })
+                c.addView(body)
                 upd = { subText() }
             }
 
             ItemType.RECORDING -> {
+                // "● Grabando" pequeño en rojo, el tiempo grande y las barras rojas a la derecha
                 val it = s.item!!
-                val body = row()
+                val body = row().apply { gravity = Gravity.CENTER_VERTICAL }
                 val txt = col()
-                txt.addView(tv("●  Grabando", 13f, RED, bold = true))
-                txt.addView(chrono(it, 34f, pal.islandText).apply { setPadding(0, dp(4), 0, 0) })
+                txt.addView(tv("●  Grabando", 12f, RED))
+                txt.addView(chrono(it, 32f, pal.islandText).apply { setPadding(0, dp(2), 0, 0) })
                 body.addView(txt)
-                body.addView(RecBarsView(ctx).apply { color = RED },
-                    LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(16) })
+                body.addView(RecBarsView(ctx).apply {
+                    color = RED; barW = dpf(2.2f); gap = dpf(2.2f)
+                }, LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(16); topMargin = dp(14) })
                 c.addView(body)
             }
 
