@@ -2104,10 +2104,8 @@ class IslandController(private val ctx: AccessibilityService) {
                 val sub = tv("", 13f, grey)
                 txt.addView(sub)
                 head.addView(weighted(txt))
-                val power = TextView(ctx).apply {
-                    text = "⏻"; gravity = Gravity.CENTER; includeFontPadding = false
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f); setTextColor(Color.WHITE)
-                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(RED) }
+                val power = PowerButton(ctx).apply {
+                    bg = RED
                     contentDescription = "Apagar linterna"
                     setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); haptic(); SysWatch.setTorch(false) }
                 }

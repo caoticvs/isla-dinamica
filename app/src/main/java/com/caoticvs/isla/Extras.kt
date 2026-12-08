@@ -154,3 +154,22 @@ class TorchGlyph(context: Context) : View(context) {
         c.drawCircle(X(0.5f), Y(0.56f), 0.045f * s, paint)
     }
 }
+
+/** Botón de encendido dibujado (círculo abierto con una raya), sobre un círculo de color. */
+class PowerButton(context: Context) : View(context) {
+    var bg = 0xFFFF453A.toInt()
+    var fg = 0xFFFFFFFF.toInt()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(c: Canvas) {
+        val s = min(width, height).toFloat()
+        val cx = width / 2f; val cy = height / 2f
+        paint.style = Paint.Style.FILL; paint.color = bg
+        c.drawCircle(cx, cy, s / 2f, paint)
+        paint.style = Paint.Style.STROKE; paint.color = fg
+        paint.strokeWidth = s * 0.075f; paint.strokeCap = Paint.Cap.ROUND
+        val r = s * 0.22f
+        c.drawArc(RectF(cx - r, cy - r + s * 0.03f, cx + r, cy + r + s * 0.03f), -60f, 300f, false, paint)
+        c.drawLine(cx, cy - s * 0.25f, cx, cy - s * 0.02f, paint)
+    }
+}
