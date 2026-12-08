@@ -195,11 +195,7 @@ class NotifListener : NotificationListenerService() {
         fun dump(): String {
             val l = instance ?: return "El acceso a notificaciones no está activo.\n" + SysWatch.status()
             val sb = StringBuilder()
-            sb.append(SysWatch.status()).append("\n")
-            val blur = if (android.os.Build.VERSION.SDK_INT >= 31) try {
-                l.getSystemService(android.view.WindowManager::class.java).isCrossWindowBlurEnabled.toString()
-            } catch (e: Exception) { e.javaClass.simpleName } else "Android < 12"
-            sb.append("Desenfoque permitido por el sistema: ").append(blur).append("\n\n")
+            sb.append(SysWatch.status()).append("\n\n")
             val list = try { l.activeNotifications } catch (_: Exception) { null } ?: return "Sin datos."
             list.filter { it.notification.flags and Notification.FLAG_ONGOING_EVENT != 0 }.forEach { sbn ->
                 val n = sbn.notification

@@ -886,12 +886,6 @@ class IslandController(private val ctx: AccessibilityService) {
         if (newMode == Mode.IDLE && prefs.b(Prefs.HIDE_IDLE, false) && !prefs.calibrate) {
             if (!closingToIdle) root.alpha = 0f   // si se está cerrando, se oculta al final de la animación
         } else root.animate().alpha(1f).setDuration(120).start()
-        // Abierta: el resto de la pantalla se desenfoca como al bajar el panel de notificaciones
-        val blur = newMode == Mode.EXPANDED && blurOn()
-        // (el sistema aplica el desenfoque junto con la capa de oscurecido, por eso van los dos)
-        if (blur) flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND or WindowManager.LayoutParams.FLAG_DIM_BEHIND
-        lp.dimAmount = if (blur) 0.18f else 0f
-        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = if (blur) dp(36) else 0
         focusable = false
         lp.flags = flags
         safeUpdate()
@@ -946,18 +940,8 @@ class IslandController(private val ctx: AccessibilityService) {
         else -> prefs.color
     }
 
-    /** ¿Se puede desenfocar lo que hay detrás? (Android 12+, el teléfono lo permite y no está en ahorro de batería) */
-    private fun blurOn(): Boolean = prefs.b(Prefs.F_BLUR) && Build.VERSION.SDK_INT >= 31 &&
-            try { wm.isCrossWindowBlurEnabled } catch (_: Exception) { false }
-
-    /** Fondo de la isla abierta: translúcido sobre el desenfoque (como el panel del sistema) o sólido. */
-    private fun cardColor(): Int {
-        if (!blurOn()) return prefs.color
-        // Con Material You: el mismo tono del panel del sistema (sale del fondo de pantalla); si no, el color elegido
-        val base = if (prefs.b(Prefs.F_MY) && Build.VERSION.SDK_INT >= 31) pal.n1_900 else prefs.color
-        return (base and 0x00FFFFFF) or (0xC4 shl 24)
-    }
-
+    /** Fondo de la isla abierta: el color elegido, sólido. */
+    private fun cardColor(): Int = prefs.color
 
     private val applyBg = Runnable { bg.setColor(islandColor(mode)) }
 
@@ -1911,28 +1895,23 @@ class IslandController(private val ctx: AccessibilityService) {
         val scroll = android.widget.ScrollView(ctx).apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
-            // La tarjeta que no cabe se desvanece hacia abajo (en vez de verse cortada como una línea)
-            isVerticalFadingEdgeEnabled = true
-            setFadingEdgeLength(dp(90))
             setOnTouchListener { _, _ -> lastTouch = SystemClock.elapsedRealtime(); false }
             addView(box)
         }
         box.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-        // Alto: hasta donde quepa; si sobra muy poquito de la siguiente tarjeta, se corta antes de ella
+        // Alto: solo tarjetas completas; las que no caben se ven deslizando hacia arriba
         val maxH = canvasH - dp(8)
         var fit = box.measuredHeight
         if (fit > maxH) {
-            fit = maxH
+            fit = 0
             var acc = 0
             for (i in 0 until box.childCount) {
-                val ch = box.getChildAt(i)
-                val top = acc + (if (i > 0) gap else 0)
-                val bottom = top + ch.measuredHeight
-                // Que la siguiente asome al menos un buen trozo para que se note que hay más
-                if (bottom <= maxH && maxH - bottom < dp(70)) { fit = bottom; break }
-                acc = bottom
+                val bottom = acc + (if (i > 0) gap else 0) + box.getChildAt(i).measuredHeight
+                if (bottom > maxH) break
+                fit = bottom; acc = bottom
             }
+            if (fit == 0) fit = maxH
         }
         val holder = FrameLayout(ctx)
         holder.addView(scroll, FrameLayout.LayoutParams(w, fit))
