@@ -790,6 +790,17 @@ class IslandController(private val ctx: AccessibilityService) {
                 stackMode = stackPages.size > 1 && stackPages.any { it.key == s!!.key }
                 val r = if (stackMode) buildStack(s!!, stackPages, w) else buildExpanded(s!!, w)
                 view = r.first; upd = r.second
+                // Una sola tarjeta: se desliza a un lado para descartarla (con carrusel, el deslizamiento cambia de página)
+                if (!stackMode && pages().size <= 1) {
+                    val sh = s
+                    view = SwipeDismissFrame(ctx).apply {
+                        target = root
+                        canDismiss = { canDismiss(sh) }
+                        onTouched = { lastTouch = SystemClock.elapsedRealtime() }
+                        onDismiss = { _ -> dismissAfterSwipe(sh) }
+                        addView(r.first)
+                    }
+                }
                 view.measure(
                     View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
@@ -1087,6 +1098,33 @@ class IslandController(private val ctx: AccessibilityService) {
 
     private fun dismissCurrent() = dismissShow(shown)
 
+    /** Lo mismo que en el panel: lo que está en curso (llamada, música sonando, temporizador,
+     *  navegación, grabación, linterna, carga, descargas) no se quita deslizando. */
+    private fun canDismiss(sh: Show?): Boolean {
+        if (sh == null) return false
+        sh.media?.let { m ->
+            val st = m.controller.playbackState?.state
+            return st != android.media.session.PlaybackState.STATE_PLAYING &&
+                    st != android.media.session.PlaybackState.STATE_BUFFERING
+        }
+        val it = sh.item ?: return false
+        if (IslandBus.transient.any { t -> t.key == it.key } && it.type != ItemType.CHARGING) return true
+        return when (it.type) {
+            ItemType.NOTIFICATION, ItemType.LOWBAT -> true
+            ItemType.PROGRESS -> it.progressMax > 0 && it.progress >= it.progressMax
+            else -> false
+        }
+    }
+
+    /** Tras deslizar fuera la isla (compacta o una sola tarjeta): vuelve a su sitio y se descarta. */
+    private fun dismissAfterSwipe(sh: Show?) {
+        root.animate().cancel()
+        root.translationX = 0f
+        root.alpha = 0f
+        dismissShow(sh)
+        if (root.alpha == 0f && mode != Mode.HIDDEN) root.animate().alpha(1f).setDuration(160).start()
+    }
+
     /** Descarta una tarjeta concreta (en la pila, la que se tocó; no la principal). */
     private fun dismissShow(sh: Show?) {
         val k = sh?.key ?: return
@@ -1175,8 +1213,52 @@ class IslandController(private val ctx: AccessibilityService) {
             } else false
         }
         // Isla compacta / reposo: los gestos llegan por la ventana táctil
+        // Isla compacta: deslizarla a un lado la descarta, como una notificación (si se puede)
+        val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
+        var dX = 0f; var dY = 0f; var dragging = false
+        var vt: android.view.VelocityTracker? = null
         touch.setOnTouchListener { _, ev ->
             lastTouch = SystemClock.elapsedRealtime()
+            val compact = mode == Mode.COMPACT || mode == Mode.PEEK
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dX = ev.rawX; dY = ev.rawY; dragging = false
+                    vt?.recycle(); vt = android.view.VelocityTracker.obtain(); vt?.addMovement(ev)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    vt?.addMovement(ev)
+                    val dx = ev.rawX - dX; val dy = ev.rawY - dY
+                    if (!dragging && compact && canDismiss(shown) && abs(dx) > slop * 1.5f && abs(dx) > abs(dy) * 1.6f) {
+                        dragging = true
+                        root.animate().cancel()
+                        val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                        gd.onTouchEvent(cancel); cancel.recycle()
+                    }
+                    if (dragging) {
+                        root.translationX = dx
+                        root.alpha = (1f - abs(dx) / (curW * 1.3f)).coerceIn(0.15f, 1f)
+                        return@setOnTouchListener true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) {
+                    dragging = false
+                    vt?.addMovement(ev); vt?.computeCurrentVelocity(1000)
+                    val vx = vt?.xVelocity ?: 0f
+                    vt?.recycle(); vt = null
+                    val dx = ev.rawX - dX
+                    val fling = abs(vx) > 1200 && Math.signum(vx) == Math.signum(dx)
+                    if (ev.actionMasked == MotionEvent.ACTION_UP && (abs(dx) > curW * 0.45f || fling)) {
+                        val sh = shown
+                        haptic()
+                        root.animate().translationX(Math.signum(dx) * (curW + dp(40))).alpha(0f).setDuration(160)
+                            .withEndAction { dismissAfterSwipe(sh) }.start()
+                    } else {
+                        root.animate().translationX(0f).alpha(1f).setDuration(220)
+                            .setInterpolator(OvershootInterpolator(1.2f)).start()
+                    }
+                    return@setOnTouchListener true
+                }
+            }
             gd.onTouchEvent(ev)
         }
         // Isla abierta: gestos sobre la tarjeta (deslizar entre páginas, cerrar)
@@ -1888,7 +1970,10 @@ class IslandController(private val ctx: AccessibilityService) {
         ordered.forEachIndexed { i, pg ->
             val (v, u) = buildExpanded(pg, w)
             if (i > 0 && pg.type != ItemType.MEDIA) v.setPadding(v.paddingLeft, dp(16), v.paddingRight, v.paddingBottom)
-            val card = FrameLayout(ctx).apply {
+            val card = SwipeDismissFrame(ctx).apply {
+                canDismiss = { canDismiss(pg) }
+                onTouched = { lastTouch = SystemClock.elapsedRealtime() }
+                onDismiss = { _ -> dismissShow(pg) }
                 background = GradientDrawable().apply { cornerRadius = radius; setColor(cardColor()) }
                 clipToOutline = true
                 isClickable = true

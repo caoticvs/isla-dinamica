@@ -277,3 +277,70 @@ class ActionCircle(context: Context, val kind: Kind) : View(context) {
         }
     }
 }
+
+/**
+ * Contenedor que se puede deslizar hacia un lado para descartarlo, como una notificación del panel.
+ * Si no se puede descartar, se resiste un poco y vuelve a su sitio.
+ */
+class SwipeDismissFrame(context: Context) : android.widget.FrameLayout(context) {
+    /** Vista que se mueve con el dedo (por defecto, este mismo contenedor). */
+    var target: View = this
+    var canDismiss: () -> Boolean = { true }
+    var onDismiss: (Int) -> Unit = {}
+    var onTouched: () -> Unit = {}
+    private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f; private var downY = 0f
+    private var dragging = false
+    private var vt: android.view.VelocityTracker? = null
+
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; dragging = false
+                vt?.recycle(); vt = android.view.VelocityTracker.obtain(); vt?.addMovement(e) }
+            MotionEvent.ACTION_MOVE -> {
+                vt?.addMovement(e)
+                val dx = e.rawX - downX; val dy = e.rawY - downY
+                if (!dragging && kotlin.math.abs(dx) > slop * 1.5f && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.6f) {
+                    dragging = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    target.animate().cancel()
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!dragging) return super.onTouchEvent(e)
+        vt?.addMovement(e)
+        onTouched()
+        val dx = e.rawX - downX
+        val w = max(1, target.width).toFloat()
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                if (canDismiss()) {
+                    target.translationX = dx
+                    target.alpha = (1f - kotlin.math.abs(dx) / (w * 1.1f)).coerceIn(0.15f, 1f)
+                } else target.translationX = dx * 0.12f   // se resiste
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                dragging = false
+                vt?.computeCurrentVelocity(1000)
+                val vx = vt?.xVelocity ?: 0f
+                vt?.recycle(); vt = null
+                val fling = kotlin.math.abs(vx) > 1200 && kotlin.math.sign(vx) == kotlin.math.sign(dx)
+                if (canDismiss() && e.actionMasked == MotionEvent.ACTION_UP && (kotlin.math.abs(dx) > w * 0.38f || fling)) {
+                    val dir = if (dx >= 0) 1 else -1
+                    target.animate().translationX(dir * w * 1.15f).alpha(0f).setDuration(170)
+                        .withEndAction { onDismiss(dir) }.start()
+                } else {
+                    target.animate().translationX(0f).alpha(1f).setDuration(220)
+                        .setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
+                }
+            }
+        }
+        return true
+    }
+}
