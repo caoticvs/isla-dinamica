@@ -1156,7 +1156,8 @@ class IslandController(private val ctx: AccessibilityService) {
         haptic()
         // En la pila abierta: se quita solo esa tarjeta y las demás siguen a la vista
         if (mode == Mode.EXPANDED && stackMode) {
-            val rest = pages()
+            // (no pages(): si la descartada era la principal, pages() quedaría vacía y se cerraría todo)
+            val rest = candidates().filter { it.key != k }
             if (rest.isNotEmpty()) {
                 val keep = rest.firstOrNull { it.key == shownKey && it.key != k } ?: rest.first()
                 lastTouch = SystemClock.elapsedRealtime()
@@ -2056,7 +2057,10 @@ class IslandController(private val ctx: AccessibilityService) {
                 }
                 val p = pill(label, color) {
                     lastTouch = SystemClock.elapsedRealtime()
-                    sendPI(a.actionIntent); haptic(); collapse()
+                    sendPI(a.actionIntent); haptic()
+                    // En la pila: la notificación se quita y las demás siguen abiertas
+                    if (stackMode && item.type == ItemType.NOTIFICATION) dismissShow(Show(item.key, item.type, item, null))
+                    else if (!stackMode) collapse()
                 }
                 p.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (i > 0) leftMargin = dp(8)
@@ -2119,7 +2123,8 @@ class IslandController(private val ctx: AccessibilityService) {
                         val msg = et.text.toString().trim()
                         if (msg.isNotEmpty()) {
                             sendReply(ra, msg); haptic()
-                            hideKeyboard(et); collapse()
+                            hideKeyboard(et)
+                            if (stackMode) dismissShow(s) else collapse()
                         }
                     }
                     et.setOnTouchListener { v, ev ->
