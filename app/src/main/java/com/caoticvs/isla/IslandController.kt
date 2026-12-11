@@ -798,6 +798,9 @@ class IslandController(private val ctx: AccessibilityService) {
                         canDismiss = { canDismiss(sh) }
                         onTouched = { lastTouch = SystemClock.elapsedRealtime() }
                         onDismiss = { _ -> dismissAfterSwipe(sh) }
+                        onSwipeUp = { if (sh?.item?.type == ItemType.NOTIFICATION) dismissCurrent() else collapse() }
+                        // Tocar la tarjeta abre su app (como antes)
+                        setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); openCurrent(); collapse() }
                         addView(r.first)
                     }
                 }
@@ -1974,6 +1977,7 @@ class IslandController(private val ctx: AccessibilityService) {
                 canDismiss = { canDismiss(pg) }
                 onTouched = { lastTouch = SystemClock.elapsedRealtime() }
                 onDismiss = { _ -> dismissShow(pg) }
+                onSwipeUp = { collapse() }
                 background = GradientDrawable().apply { cornerRadius = radius; setColor(cardColor()) }
                 clipToOutline = true
                 isClickable = true

@@ -288,6 +288,8 @@ class SwipeDismissFrame(context: Context) : android.widget.FrameLayout(context) 
     var canDismiss: () -> Boolean = { true }
     var onDismiss: (Int) -> Unit = {}
     var onTouched: () -> Unit = {}
+    /** Deslizar hacia arriba sobre la tarjeta (cerrar la isla). */
+    var onSwipeUp: (() -> Unit)? = null
     private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f; private var downY = 0f
     private var dragging = false
@@ -313,7 +315,34 @@ class SwipeDismissFrame(context: Context) : android.widget.FrameLayout(context) 
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (!dragging) return super.onTouchEvent(e)
+        // Toque sobre una zona sin botones: los eventos llegan aquí directamente (sin pasar por la intercepción)
+        if (!dragging) {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY
+                    vt?.recycle(); vt = android.view.VelocityTracker.obtain(); vt?.addMovement(e)
+                    onTouched()
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    vt?.addMovement(e)
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    if (kotlin.math.abs(dx) > slop * 1.5f && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.6f) {
+                        dragging = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        target.animate().cancel()
+                    } else return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    vt?.recycle(); vt = null
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    if (kotlin.math.abs(dx) < slop && kotlin.math.abs(dy) < slop) performClick()
+                    else if (dy < -slop * 4 && kotlin.math.abs(dy) > kotlin.math.abs(dx)) onSwipeUp?.invoke()
+                    return true
+                }
+                else -> { vt?.recycle(); vt = null; return true }
+            }
+        }
         vt?.addMovement(e)
         onTouched()
         val dx = e.rawX - downX
