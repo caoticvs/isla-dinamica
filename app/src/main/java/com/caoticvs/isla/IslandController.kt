@@ -1156,6 +1156,8 @@ class IslandController(private val ctx: AccessibilityService) {
         haptic()
         // En la pila abierta: se quita solo esa tarjeta y las demás siguen a la vista
         if (mode == Mode.EXPANDED && stackMode) {
+            lastTouch = SystemClock.elapsedRealtime()
+            if (removeStackCard(k)) return
             // (no pages(): si la descartada era la principal, pages() quedaría vacía y se cerraría todo)
             val rest = candidates().filter { it.key != k }
             if (rest.isNotEmpty()) {
@@ -1975,6 +1977,8 @@ class IslandController(private val ctx: AccessibilityService) {
         stackSig = list.joinToString { it.key }
         val ordered = listOf(first) + list.filter { it.key != first.key }
         val box = col()
+        stackBox = box
+        stackCards.clear()
         val ups = ArrayList<() -> Unit>()
         val gap = dp(10)
         val radius = dpf(30f) * prefs.roundPct / 100f
@@ -1997,10 +2001,16 @@ class IslandController(private val ctx: AccessibilityService) {
                 }
             }
             card.addView(v)
+            card.tag = pg
+            stackCards[pg.key] = card
             card.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
             box.addView(card, LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (i > 0) topMargin = gap })
             if (u != null) ups.add(u)
+        }
+        // Al quitar una tarjeta, la que se va se desvanece y las de abajo suben suavemente
+        box.layoutTransition = android.animation.LayoutTransition().apply {
+            setDuration(prefs.animMs.toLong().coerceAtLeast(200))
         }
         // Si no caben todas, se desplazan con el dedo
         val scroll = android.widget.ScrollView(ctx).apply {
@@ -2011,7 +2021,22 @@ class IslandController(private val ctx: AccessibilityService) {
         }
         box.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-        // Alto: solo tarjetas completas; las que no caben se ven deslizando hacia arriba
+        val fit = stackFit(box)
+        val holder = FrameLayout(ctx)
+        holder.addView(scroll, FrameLayout.LayoutParams(w, fit))
+        stackScroll = scroll
+        return Pair(holder, if (ups.isEmpty()) null else ({ ups.forEach { it() } }))
+    }
+
+    private var stackBox: LinearLayout? = null
+    private var stackScroll: View? = null
+    private val stackCards = HashMap<String, View>()
+
+    /** Alto visible de la pila: solo tarjetas completas; las que no caben se ven deslizando. */
+    private fun stackFit(box: LinearLayout): Int {
+        val gap = dp(10)
+        box.measure(View.MeasureSpec.makeMeasureSpec(wideW, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         val maxH = canvasH - dp(8)
         var fit = box.measuredHeight
         if (fit > maxH) {
@@ -2024,9 +2049,41 @@ class IslandController(private val ctx: AccessibilityService) {
             }
             if (fit == 0) fit = maxH
         }
-        val holder = FrameLayout(ctx)
-        holder.addView(scroll, FrameLayout.LayoutParams(w, fit))
-        return Pair(holder, if (ups.isEmpty()) null else ({ ups.forEach { it() } }))
+        return fit
+    }
+
+    /**
+     * Quita una tarjeta de la pila abierta sin reconstruirla: las de abajo suben y la isla se ajusta,
+     * sin que parezca que se cierra y se vuelve a abrir.
+     */
+    private fun removeStackCard(k: String): Boolean {
+        val box = stackBox ?: return false
+        val card = stackCards[k] ?: return false
+        if (card.parent !== box || box.childCount <= 1) return false
+        stackCards.remove(k)
+        val wasFirst = box.indexOfChild(card) == 0
+        box.removeView(card)
+        // La nueva primera tarjeta queda bajo la cámara: necesita su espacio arriba
+        if (wasFirst && box.childCount > 0) {
+            val nf = box.getChildAt(0)
+            (nf.layoutParams as? LinearLayout.LayoutParams)?.let { it.topMargin = 0; nf.layoutParams = it }
+            val pg = nf.tag as? Show
+            val inner = (nf as? ViewGroup)?.getChildAt(0)
+            if (inner != null && pg?.type != ItemType.MEDIA)
+                inner.setPadding(inner.paddingLeft, cameraGap() + dp(4), inner.paddingRight, inner.paddingBottom)
+        }
+        val first = box.getChildAt(0)?.tag as? Show
+        if (shownKey == k || shownKey == null) { shown = first; shownKey = first?.key }
+        val fit = stackFit(box)
+        stackScroll?.let { sc ->
+            val lp = sc.layoutParams
+            lp.height = fit
+            sc.layoutParams = lp
+        }
+        stackSig = pages().joinToString { it.key }
+        animateTo(curW, fit, radiusFor(curW, fit, true))
+        bg.alpha = 0
+        return true
     }
 
     private fun buildExpanded(s: Show, w: Int): Pair<View, (() -> Unit)?> {
