@@ -699,6 +699,8 @@ class IslandController(private val ctx: AccessibilityService) {
     private var lastSwitchKey: String? = null
     /** La isla abierta muestra todas las actividades como tarjetas apiladas. */
     private var stackMode = false
+    /** La isla se acaba de descartar deslizándola a un lado. */
+    private var swipedAway = false
     private var idleTouchCharging = false
     private var stackSig = ""
     private var stackFade: ValueAnimator? = null
@@ -896,10 +898,15 @@ class IslandController(private val ctx: AccessibilityService) {
         var flags = baseFlags()
         flags = if (newMode == Mode.EXPANDED) flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
             else flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        val closingToIdle = newMode == Mode.IDLE && prevMode in setOf(Mode.COMPACT, Mode.PEEK, Mode.EXPANDED) && !shadeOpen
+        val closingToIdle = newMode == Mode.IDLE && prevMode in setOf(Mode.COMPACT, Mode.PEEK, Mode.EXPANDED) && !shadeOpen && !swipedAway
         if (newMode == Mode.IDLE && prefs.b(Prefs.HIDE_IDLE, false) && !prefs.calibrate) {
             if (!closingToIdle) root.alpha = 0f   // si se está cerrando, se oculta al final de la animación
-        } else root.animate().alpha(1f).setDuration(120).start()
+        } else if (swipedAway) {
+            // Se fue deslizando: no se repite otra animación de cierre; lo siguiente aparece suave al terminar el cambio de tamaño
+            root.animate().cancel()
+            root.alpha = 0f
+            root.animate().alpha(1f).setStartDelay(prefs.animMs.toLong()).setDuration(180).start()
+        } else root.animate().alpha(1f).setStartDelay(0).setDuration(120).start()
         focusable = false
         lp.flags = flags
         safeUpdate()
@@ -1124,8 +1131,8 @@ class IslandController(private val ctx: AccessibilityService) {
         root.animate().cancel()
         root.translationX = 0f
         root.alpha = 0f
-        dismissShow(sh)
-        if (root.alpha == 0f && mode != Mode.HIDDEN) root.animate().alpha(1f).setDuration(160).start()
+        swipedAway = true
+        try { dismissShow(sh) } finally { swipedAway = false }
     }
 
     /** Descarta una tarjeta concreta (en la pila, la que se tocó; no la principal). */
