@@ -158,6 +158,24 @@ class NotifListener : NotificationListenerService() {
         IslandBus.removeOngoing(sbn.key)
     }
 
+    /**
+     * Busca un código de verificación en el texto del mensaje. Pide que el mensaje hable de
+     * código/verificación/OTP y que haya un número de 4 a 8 cifras cerca, para no copiar
+     * cualquier número (precios, horas, teléfonos).
+     */
+    private fun findOtp(raw: String): String {
+        val t = raw.replace("\n", " ")
+        val low = t.lowercase()
+        val hints = listOf("código", "codigo", "verif", "otp", "clave", "pin", "contraseña", "seguridad",
+            "code", "password", "one-time", "one time", "login", "ingreso", "acceso", "token", "2fa", "autenticación", "autenticacion")
+        if (hints.none { low.contains(it) }) return ""
+        // Código: 4 a 8 dígitos (permite un guion o espacio en medio, p. ej. 123-456)
+        val m = Regex("""(?<![\d])(\d[\d\s-]{2,8}\d)(?![\d])""").findAll(t)
+            .map { it.value.replace(Regex("""[\s-]"""), "") }
+            .firstOrNull { it.length in 4..8 }
+        return m ?: ""
+    }
+
     private fun appLabel(pkg: String): String = try {
         val pm = packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
@@ -352,7 +370,8 @@ class NotifListener : NotificationListenerService() {
             key = sbn.key, type = ItemType.NOTIFICATION, pkg = pkg, appName = appLabel(pkg),
             icon = appIcon ?: small, largeIcon = large, title = title, text = text,
             contentIntent = n.contentIntent, actions = actions,
-            replyAction = if (prefs.b(Prefs.F_REPLY)) reply else null
+            replyAction = if (prefs.b(Prefs.F_REPLY)) reply else null,
+            otpCode = if (prefs.b(Prefs.F_OTP)) findOtp("$title $text") else ""
         )
 
         // Actualizaciones en vivo de Android 16+ (Uber, Maps, entregas, reloj…)

@@ -442,6 +442,7 @@ class MainActivity : Activity() {
         toggle(f, "Llamadas", Prefs.F_CALL, desc = "Contestar, colgar y duración de la llamada")
         toggle(f, "Temporizadores y cronómetros", Prefs.F_TIMER, desc = "Del reloj, grabadoras, navegación…")
         toggle(f, "Contorno de la cámara con progreso", Prefs.F_TIMER_RING, desc = "Música, video y descargas: se va llenando con el avance. Temporizador: se va borrando. Cronómetro: una estela da una vuelta por minuto")
+        toggle(f, "Copiar códigos de verificación", Prefs.F_OTP, desc = "Cuando llega un SMS o mensaje con un código (del banco, de una app), la isla muestra un botón para copiarlo con un toque")
         toggle(f, "Linterna", Prefs.F_TORCH, desc = "Se ve en la isla mientras está encendida. Ábrela para cambiar la intensidad o apagarla")
         toggle(f, "Grabación de audio", Prefs.F_REC, desc = "Cuando una app graba con el micrófono (notas de voz, grabadora): ondas rojas y tiempo")
         toggle(f, "Navegación", Prefs.F_NAV, desc = "Google Maps y Waze: distancia, siguiente giro, llegada y botón para salir")

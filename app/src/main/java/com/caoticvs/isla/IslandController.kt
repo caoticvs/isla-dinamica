@@ -1406,6 +1406,17 @@ class IslandController(private val ctx: AccessibilityService) {
         return v
     }
 
+    /** Copia el código de verificación al portapapeles y avisa. */
+    private fun copyCode(code: String) {
+        try {
+            val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("código", code))
+            haptic()
+            // En Android 13+ el sistema ya muestra su propio aviso de copiado; en versiones previas lo mostramos
+            if (Build.VERSION.SDK_INT < 33) android.widget.Toast.makeText(ctx, "Código copiado", android.widget.Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {}
+    }
+
     private fun pill(text: String, color: Int, textColor: Int = pal.islandOnTonal, onClick: () -> Unit): TextView =
         tv(text, 14f, textColor, bold = true).apply {
             gravity = Gravity.CENTER
@@ -1710,6 +1721,17 @@ class IslandController(private val ctx: AccessibilityService) {
                 val it = s.item!!
                 r.addView(img(it.largeIcon ?: it.icon, inner))
                 r.addView(spacer())
+                if (it.otpCode.isNotEmpty()) {
+                    // Código detectado: se muestra el número y un botón para copiarlo
+                    val otp = it.otpCode
+                    r.addView(tv(otp, 15f, pal.islandText, bold = true))
+                    r.addView(View(ctx), LinearLayout.LayoutParams(dp(8), 1))
+                    r.addView(CopyGlyph(ctx).apply {
+                        color = onAccentFor(baseAccent()); bg = baseAccent()
+                        setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); copyCode(otp) }
+                    }, LinearLayout.LayoutParams(inner, inner))
+                    return Pair(r, null)
+                }
                 val appColor = ringColorFor(it.pkg)
                 val badgeH = (inner * 0.72f).toInt()
                 val badge = tv("1", 12f, onAccentFor(appColor), bold = true).apply {
@@ -1743,7 +1765,14 @@ class IslandController(private val ctx: AccessibilityService) {
         c.addView(tv(it.title.ifEmpty { it.appName }, 15f, pal.islandText, bold = true))
         c.addView(tv(it.text, 13.5f, pal.islandSubtext, lines = 1).apply { setPadding(0, dp(3), 0, 0) })
         r.addView(weighted(c, dp(12)))
-        if (it.largeIcon != null && it.icon != null) {
+        if (it.otpCode.isNotEmpty()) {
+            // Código recién llegado: botón para copiarlo sin abrir nada
+            val otp = it.otpCode
+            r.addView(CopyGlyph(ctx).apply {
+                color = onAccentFor(baseAccent()); bg = baseAccent()
+                setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); copyCode(otp) }
+            }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(8) })
+        } else if (it.largeIcon != null && it.icon != null) {
             r.addView(img(it.icon, dp(20), dpf(5f)).apply {
                 (layoutParams as LinearLayout.LayoutParams).leftMargin = dp(8)
             })
@@ -2160,6 +2189,23 @@ class IslandController(private val ctx: AccessibilityService) {
                 txt.addView(tv(it.text, 14f, grey, lines = 6).apply { setPadding(0, dp(4), 0, 0) })
                 body.addView(weighted(txt, if (it.largeIcon != null) dp(12) else 0))
                 c.addView(body)
+                if (it.otpCode.isNotEmpty()) {
+                    val otp = it.otpCode
+                    val btn = row().apply {
+                        gravity = Gravity.CENTER
+                        setPadding(dp(16), dp(11), dp(16), dp(11))
+                        background = GradientDrawable().apply { cornerRadius = dpf(22f); setColor(baseAccent()) }
+                    }
+                    btn.addView(CopyGlyph(ctx).apply { color = onAccentFor(baseAccent()); bg = 0 },
+                        LinearLayout.LayoutParams(dp(18), dp(18)).apply { rightMargin = dp(8) })
+                    btn.addView(tv("Copiar código  $otp", 15f, onAccentFor(baseAccent()), bold = true))
+                    val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    lp.topMargin = dp(14)
+                    btn.layoutParams = lp
+                    btn.isClickable = true
+                    btn.setOnClickListener { lastTouch = SystemClock.elapsedRealtime(); copyCode(otp) }
+                    c.addView(btn)
+                }
                 actionsRow(it, false)
                 val ra = it.replyAction
                 if (ra != null) {

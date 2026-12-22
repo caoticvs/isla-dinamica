@@ -373,3 +373,28 @@ class SwipeDismissFrame(context: Context) : android.widget.FrameLayout(context) 
         return true
     }
 }
+
+
+/** Ícono de copiar (dos hojas superpuestas) sobre un círculo opcional. */
+class CopyGlyph(context: Context) : View(context) {
+    var color = 0xFFFFFFFF.toInt()
+    var bg = 0
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(c: Canvas) {
+        val s = min(width, height).toFloat()
+        val cx = width / 2f; val cy = height / 2f
+        if (bg != 0) { p.style = Paint.Style.FILL; p.color = bg; c.drawCircle(cx, cy, s / 2f, p) }
+        val u = s / 100f
+        p.style = Paint.Style.STROKE; p.color = color; p.strokeWidth = 6 * u
+        p.strokeJoin = Paint.Join.ROUND; p.strokeCap = Paint.Cap.ROUND
+        val r = 6 * u
+        // Hoja de atrás
+        c.drawRoundRect(RectF(cx - 20 * u, cy - 22 * u, cx + 6 * u, cy + 10 * u), r, r, p)
+        // Hoja de adelante (rellena del color del fondo para que tape a la de atrás)
+        if (bg != 0) { p.style = Paint.Style.FILL; p.color = bg
+            c.drawRoundRect(RectF(cx - 6 * u, cy - 10 * u, cx + 20 * u, cy + 22 * u), r, r, p) }
+        p.style = Paint.Style.STROKE; p.color = color
+        c.drawRoundRect(RectF(cx - 6 * u, cy - 10 * u, cx + 20 * u, cy + 22 * u), r, r, p)
+    }
+}

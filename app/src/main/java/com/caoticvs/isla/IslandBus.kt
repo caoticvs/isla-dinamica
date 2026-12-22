@@ -40,6 +40,8 @@ data class IslandItem(
     val pausedMs: Long = -1L,
     /** Texto secundario (navegación: "6 min · 4.9 km · Llegada 12:12"). */
     val subText: String = "",
+    /** Código de verificación detectado en el mensaje (para copiarlo con un toque). */
+    val otpCode: String = "",
 )
 
 data class MediaInfo(
